@@ -31,6 +31,7 @@ const DETAIL_TAG = cfg.journalDetailTag || "journal-detail";
 const SUMMARY_HEADING = cfg.journalSummaryHeading || "Work log";
 const SUMMARY_BLOCK = cfg.journalSummaryBlock || "worklog";
 const DETAIL_LABEL = cfg.journalDetailLabel || "details";
+const REPORT_FOLDER = (cfg.weeklyReportFolder || "Report").replace(/\/+$/, "");
 if (!BASE || !TOKEN) die(`Missing SB_URL/SB_TOKEN — set env vars or create one of:\n  ${CONFIG_FILES.join("\n  ")}`);
 
 // The bearer token never travels over plain HTTP, except to this machine or with explicit opt-in.
@@ -66,7 +67,12 @@ const USAGE = `Usage: node sb.mjs <command> [args]
                                     --detail prints the day's detail page instead (two-tier journal), created if missing
   log <id> <summary...> [--detail <file>] [--date YYYY-MM-DD] [--time HH:MM]
                                     journal entry: upsert block $id from <file> on the day's detail page, then upsert one
-                                    "- HH:MM <summary> ([[detail$id|label]])" line in the journal's summary block
+                                    "- HH:MM <summary> ([[detail$id|label]])" line in the journal's summary block;
+                                    --tags "a b/c" appends those hashtags to the line (space or comma separated)
+  week [YYYY-Www|YYYY-MM-DD] [--tasks] [--tag T,...]
+                                    ISO week (default: current): summary lines of each day's journal with their tags,
+                                    lines per tag and per root tag, report page path; --tasks adds open tasks whose
+                                    root tag occurs that week (plus --tag roots), in one pass over the space
   upload <local-file> <remote-path> upload attachment (image, pdf, ...)
   download <remote-path> <local>    download attachment
 Page names omit ".md" (e.g. "Journal/2026-10-16"); paths with another extension are used as-is.`;
@@ -340,6 +346,57 @@ function scanTags(text) {
   return found;
 }
 
+// "--tags" value → tag names without "#"; each must be a valid SilverBullet hashtag.
+function parseTags(value) {
+  if (value === undefined) return [];
+  const tags = [...new Set(value.split(/[\s,]+/).map((t) => t.replace(/^#/, "")).filter(Boolean))];
+  for (const t of tags) if (!/^[^\s!@#$%^&*(),.?":{}|<>\x5c]+$/u.test(t) || /^\d+$/.test(t)) die(`Invalid tag: ${t}`);
+  return tags;
+}
+
+// ISO week holding a date (YYYY-MM-DD) or named as YYYY-Www → { label, year, week, days: Mon..Sun }.
+const ymd = (d) => d.toISOString().slice(0, 10);
+function isoWeek(arg) {
+  let d;
+  const w = arg?.match(/^(\d{4})-W(\d{1,2})$/i);
+  if (w) {
+    d = new Date(Date.UTC(+w[1], 0, 4)); // 4 January is always in week 1
+    d.setUTCDate(d.getUTCDate() + (w[2] - 1) * 7);
+  } else {
+    const day = arg ?? today();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) die("Week must be YYYY-Www or YYYY-MM-DD");
+    d = new Date(day + "T00:00:00Z");
+  }
+  const mon = new Date(d);
+  mon.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  const thu = new Date(mon);
+  thu.setUTCDate(mon.getUTCDate() + 3); // the week belongs to the year of its Thursday
+  const year = thu.getUTCFullYear();
+  const week = 1 + Math.floor((thu - Date.UTC(year, 0, 1)) / (7 * 864e5));
+  const days = [...Array(7)].map((_, i) => { const x = new Date(mon); x.setUTCDate(mon.getUTCDate() + i); return ymd(x); });
+  return { label: `${year}-W${String(week).padStart(2, "0")}`, year, week, days };
+}
+const reportPage = (wk) => `${REPORT_FOLDER}/${wk.year}/week-${String(wk.week).padStart(2, "0")}`;
+const rootTag = (t) => t.split("/")[0];
+
+// Summary lines of one day's journal → { time, text, tags, anchor }; text without the detail link and hashtags.
+function summaryLines(text, date) {
+  const lines = text.split(/\r?\n/);
+  const s = lines.findIndex((l) => anchorRe(`${SUMMARY_BLOCK}-${date}`).test(l));
+  if (s < 0) return [];
+  const out = [];
+  for (let i = s + 1; i < lines.length && !isRule(lines[i]); i++) {
+    const m = lines[i].match(/^\s*[-*]\s+(\d{2}:\d{2})\s+(.*)$/);
+    if (!m) continue;
+    const anchor = m[2].match(/\$([A-Za-z0-9][\w-]*)[|\]]/)?.[1] ?? "";
+    const body = m[2].replace(/\s*\(\[\[[^\]]*\]\]\)/g, "");
+    // "#15603" style issue / PR references in the text are not tags
+    const tags = [...body.replace(/`[^`]*`/g, "").matchAll(HASHTAG)].map((x) => x[2]).filter((t) => !/^\d/.test(t));
+    out.push({ time: m[1], text: body.replace(HASHTAG, (m, pre, t) => (/^\d/.test(t) ? m : pre)).replace(/\s+/g, " ").trim(), tags, anchor });
+  }
+  return out;
+}
+
 const [cmd, ...args] = process.argv.slice(2);
 switch (cmd) {
   case "ls": {
@@ -394,6 +451,7 @@ switch (cmd) {
     const d = new Date();
     const time = opt(args, "--time") ?? `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     const detailFile = opt(args, "--detail");
+    const tags = parseTags(opt(args, "--tags"));
     const [id, ...words] = args;
     const summary = words.join(" ").trim();
     if (!id || !summary) die(USAGE);
@@ -406,7 +464,7 @@ switch (cmd) {
     if (detailFile) console.log(await upsertBlock(detailPath, id, readInput(detailFile)));
     else if (!((await readText(detailPath)) ?? "").split(/\r?\n/).some((l) => anchorRe(id).test(l)))
       die(`No block $${id} in ${detailPath} — pass --detail <file> to write it`, 2);
-    const line = `- ${time} ${summary} ([[${detailPath.slice(0, -3)}$${id}|${DETAIL_LABEL}]])`;
+    const line = `- ${time} ${summary} ([[${detailPath.slice(0, -3)}$${id}|${DETAIL_LABEL}]])${tags.map((t) => " #" + t).join("")}`;
     console.log(await upsertSummaryLine(journalPath, date, id, line));
     break;
   }
@@ -550,6 +608,44 @@ switch (cmd) {
     if (detail && !DETAIL_FOLDER) die("--detail needs journalDetailFolder in the config (two-tier journal is off)");
     const path = await ensureJournal(date);
     process.stdout.write(await readText(detail ? await ensureDetail(date) : path));
+    break;
+  }
+  case "week": {
+    const withTasks = opt(args, "--tasks", false);
+    const extra = (opt(args, "--tag") ?? "").split(/[\s,]+/).map((t) => rootTag(t.replace(/^#/, ""))).filter(Boolean);
+    const wk = isoWeek(args[0]);
+    const rows = [];
+    for (const date of wk.days) {
+      const text = await readText(`${JOURNAL_FOLDER}/${date}.md`);
+      if (text !== null) for (const l of summaryLines(text, date)) rows.push({ date, ...l });
+    }
+    const report = reportPage(wk);
+    const prev = reportPage(isoWeek(ymd(new Date(Date.parse(wk.days[0] + "T00:00:00Z") - 864e5))));
+    const prevExists = (await readText(toPath(prev))) !== null;
+    console.log(`# week ${wk.label} ${wk.days[0]}..${wk.days[6]}\n# report ${report}\n# previous ${prev}${prevExists ? "" : " (missing)"}`);
+    console.log(`\n## lines (${rows.length}; untagged ${rows.filter((r) => !r.tags.length).length})\ndate\ttime\ttags\tanchor\ttext`);
+    for (const r of rows) console.log(`${r.date}\t${r.time}\t${r.tags.map((t) => "#" + t).join(" ")}\t${r.anchor}\t${r.text}`);
+    const count = (key) => {
+      const c = {};
+      for (const r of rows) new Set(r.tags.map(key)).forEach((t) => (c[t] = (c[t] || 0) + 1));
+      return Object.entries(c).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    };
+    console.log("\n## lines per tag\n" + count((t) => t).map(([t, n]) => `#${t}\t${n}`).join("\n"));
+    const roots = count(rootTag);
+    console.log("\n## lines per root tag\n" + roots.map(([t, n]) => `#${t}\t${n}`).join("\n"));
+    if (withTasks) {
+      const want = new Set([...roots.map(([t]) => t), ...extra]);
+      const isTemplate = (name) => name === JOURNAL_TEMPLATE || name.startsWith("Template/");
+      const open = [];
+      for (const p of await loadPages()) {
+        if (isTemplate(p.name)) continue;
+        for (const t of scanTasks(p.text)) {
+          const hit = [...new Set(t.tags.map(rootTag).filter((x) => want.has(x)))];
+          if (!t.done && hit.length) open.push(`${hit.map((x) => "#" + x).join(" ")}\t${p.name}:${t.line}\t${t.text}`);
+        }
+      }
+      console.log(`\n## open tasks (${open.length})\nroot\tpage:line\ttext\n` + open.sort().join("\n"));
+    }
     break;
   }
   case "upload": {

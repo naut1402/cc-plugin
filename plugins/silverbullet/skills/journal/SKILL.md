@@ -15,6 +15,7 @@ $SB journal                          # today's journal; created from the templat
 $SB journal 2026-01-14               # a given day
 $SB journal --detail                 # today's detail page (two-tier journal), created if missing
 $SB log fix-login-2026-01-15 "Login bug fixed, released to staging" --detail entry.md   # log a piece of work
+$SB log fix-login-2026-01-15 "Login bug fixed…" --detail entry.md --tags "shop/login type/bug"   # with axis tags
 $SB block "Journal/2026-01-15" reading-2026-01-15 entry.md   # add / update your own block only
 ```
 
@@ -28,6 +29,7 @@ $SB block "Journal/2026-01-15" reading-2026-01-15 entry.md   # add / update your
 | `journalDetailTag` | `journal-detail` | frontmatter tag of detail pages — not the journal tag, so journal lists do not show a day twice |
 | `journalSummaryHeading` / `journalSummaryBlock` | `Work log` / `worklog` | heading and block id prefix (`<block>-YYYY-MM-DD`) of the summary list in the day's journal |
 | `journalDetailLabel` | `details` | link text at the end of each summary line |
+| `weeklyReportFolder` | `Report` | weekly report pages `<folder>/<ISO year>/week-<WW>` (silverbullet:weekly-report) |
 
 A personal skill or guide page may set the user's own values (language of heading and label) — follow it.
 
@@ -43,6 +45,7 @@ With `journalDetailFolder` set, the day's journal holds only short summary lines
 Write work entries with `log <id> "<summary>" --detail <file>` — it upserts block `$<id>` on the detail page, then the summary line with the same id (replaced if it exists, so the journal keeps one line per piece of work). Without `--detail` it only rewrites the summary line of an existing block.
 
 - One `<id>` per piece of work per day (`<topic>-YYYY-MM-DD`); later steps of the same work update its block and line instead of adding new ones.
+- Summary-line tags: when the user's tag guide defines tag axes (e.g. project or topic root tag with `/` children, work type, goal), pass one tag per axis with `--tags` — 2–3 tags, never free-form extras. They let weekly reports group work from the small day pages alone (`week`), without reading detail pages. Re-logging the same `<id>` rewrites the line, so pass the tags again.
 - Summary: one sentence, the result rather than the process; no paths, URLs or file lists. `--time` defaults to now.
 - Never add topic blocks to the day's journal; put them on the detail page and log a summary line.
 - When two-tier is off, `log` writes the block into the day's journal and the summary line links to it on the same page.

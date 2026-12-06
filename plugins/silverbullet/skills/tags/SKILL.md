@@ -34,6 +34,8 @@ Hashtags cannot contain whitespace or `!@#$%^&*(),.?":{}|<>\`, nor be digits onl
 2. Reuse before inventing — check `tags`. New tags: lowercase, words joined by `-`, `/` for children (`topic/sub`; tag pages show parent/child).
 3. One topic tag + at most one type tag per note.
 4. In docs, put example tags in backticks so they are not indexed.
+5. A sub-area of an existing project or topic is a child of its root tag (`<root>/<area>`), not a new root tag; a child on a line makes the bare root redundant (`tagged <root> --children` still finds it).
+6. Tag axes for journal summary lines, when the guide defines them: one root (project or topic, child allowed) + one work type + optional goal, written by `log --tags`; reports count by these (silverbullet:weekly-report).
 
 ## Live views in pages
 

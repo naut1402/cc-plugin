@@ -1,0 +1,12 @@
+{
+  "description": "agent-delegation: keep ~/.agent-delegation/bin in step with the plugin scripts (stable path for the worker agents)",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/sync-bin.mjs"], "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}

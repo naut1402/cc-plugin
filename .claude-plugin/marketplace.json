@@ -51,6 +51,11 @@
       "name": "daily-assistant",
       "description": "Small recurring chores: end-of-day checklist, daily report, logwork, task tracking, quick lookup, workspace tidy-up, token usage estimates, command stats, human handover",
       "source": "./plugins/daily-assistant"
+    },
+    {
+      "name": "agent-delegation",
+      "description": "Delegate work from Claude Code to the Codex CLI and Antigravity CLI: one-prompt setup of both workers, relay agents with capability tiers, delegation stats and feedback analysis per task",
+      "source": "./plugins/agent-delegation"
     }
   ]
 }

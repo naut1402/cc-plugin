@@ -1,0 +1,10 @@
+{
+  "name": "agent-delegation",
+  "description": "Delegate work from Claude Code to the Codex CLI and Antigravity CLI (agy): one-prompt setup of both workers (install, sign-in walkthrough, config, smoke test), relay agents codex-worker / agy-worker with capability tiers, and delegation stats and feedback analysis per task",
+  "version": "0.1.0",
+  "author": {
+    "name": "tttuan"
+  },
+  "license": "Apache-2.0",
+  "skills": ["./skills/"]
+}

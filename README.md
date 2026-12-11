@@ -14,6 +14,7 @@ Quy ước git, PR, commit và làm việc với agent: [`AGENTS.md`](AGENTS.md)
 | `task-memory-silverbullet` | Working memory skills via SilverBullet MCP |
 | `dev-agent-teams` | Multi-agent pipeline: investigate → design → implement → review → PR |
 | `session-retrospective` | Post-task: `/distill-knowledge`, `/analysis-working-pipeline` |
+| `agent-delegation` | Giao việc cho Codex CLI / Antigravity CLI: cài đặt bằng một prompt, agent relay theo tier, thống kê và phân tích feedback theo task |
 
 ## Installation
 
@@ -41,6 +42,7 @@ claude plugin add task-memory@tttuan-plugins-official
 | `task-memory-agentmemory` | Same skills as `task-memory-serena`, backed by agentmemory MCP |
 | `dev-agent-teams` | `/dev-team-orchestrator`, `/doc-review`, reference skills (coding-rules, write-design, ...) |
 | `session-retrospective` | `/distill-knowledge`, `/analysis-working-pipeline` |
+| `agent-delegation` | `/setup`, `/delegate`, `/stats`, `/analyst` |
 
 </details>
 

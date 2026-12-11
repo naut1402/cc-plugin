@@ -41,7 +41,7 @@ End with the final `SU doctor` table and one line per ❌ that is still open (wh
 
 | Key | Meaning |
 |-----|---------|
-| `tiers` | `{ "codex": { "light": { "model", "effort" }, … }, "agy": { … } }` — override the model per tier when catalogs change (`agy models`, `~/.codex/models_cache.json`) |
+| `tiers` | `{ "codex": { "light": { "model", "effort" }, … }, "agy": { "light": { "level": "Low" }, … } }`. agy has no version-free alias, so its tiers name a `level` (`Low` / `High` / `XHigh`): each run takes the newest model in `agy models` whose name ends with `(<level>)` (catalog cached a day, dropped when agy rejects the model). An explicit `model` wins. Codex tiers name a model slug (`~/.codex/models_cache.json`); `doctor` flags a tier whose model left the catalog |
 | `scratch` | Working folder when a task names no `--cd` (default: system temp `agent-delegate`) |
 | `codexMcp` | Codex MCP servers kept for delegated runs (others switched off to start faster); absent = keep all |
 | `bins` | `{ "codex": "<path>", "agy": "<path>" }` when the CLI lives somewhere unusual (or env `CODEX_BIN` / `AGY_BIN`) |

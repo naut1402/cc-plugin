@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HOME, DATA, CONFIG_FILE, DEFAULTS, loadConfig, resolveBin } from "./config.mjs";
+import { HOME, DATA, CONFIG_FILE, DEFAULTS, loadConfig, resolveBin, agyModels, pickByLevel } from "./config.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const IS_WIN = process.platform === "win32";
@@ -61,9 +61,15 @@ function doctor() {
   // tier models still in each catalog (a retired model makes every run of that tier fail at once)
   const agyBin = resolveBin("agy", cfg);
   if (agyBin && login.agy) {
-    const m = run(agyBin, ["models"]);
-    const missing = Object.entries(cfg.tiers.agy).filter(([, t]) => !m.out.includes(t.model)).map(([k, t]) => `${k}: ${t.model}`);
-    add("agy tier models", m.code === 0 && !missing.length, missing.length ? `not in \`agy models\`: ${missing.join(", ")}` : "all listed", 'set config.json "tiers.agy" to models from `agy models`');
+    const names = agyModels(agyBin, { refresh: true }).map((m) => m.name);
+    const rows = Object.entries(cfg.tiers.agy).map(([k, t]) => {
+      const model = t.model || pickByLevel(names.map((name) => ({ name })), t.level || "");
+      return { k, model, ok: !!model && names.includes(model), want: t.model || `level ${t.level}` };
+    });
+    const bad = rows.filter((r) => !r.ok);
+    add("agy tier models", names.length > 0 && !bad.length,
+      bad.length ? `not in \`agy models\`: ${bad.map((r) => `${r.k}: ${r.want}`).join(", ")}` : rows.map((r) => `${r.k} → ${r.model}`).join(", "),
+      'set config.json "tiers.agy.<tier>" to a "level" or a model from `agy models`');
   }
   const cache = join(HOME, ".codex", "models_cache.json");
   if (existsSync(cache)) {

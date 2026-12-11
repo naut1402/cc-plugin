@@ -5,7 +5,8 @@
 //   node ~/.agent-delegation/bin/delegate.mjs <codex|agy> [options] --prompt-file <file | ->   (- = stdin)
 //
 // Options
-//   --tier <t>        light | standard (default) | heavy — model + reasoning effort per worker (config "tiers")
+//   --tier <t>        light | standard (default) | heavy — model + effort per worker (config "tiers"; agy picks the newest
+//                     model at the tier's level from `agy models`, cached a day)
 //   --cd <dir>        working folder (default: config "scratch", a temp folder)
 //   --model <m>       override the tier's model    --effort <e>  override the tier's effort
 //   --timeout <sec>   default 540 (fits one 10-minute Bash call); longer tasks: run the Bash call in background
@@ -23,7 +24,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { HOME, RUNS, loadConfig, resolveBin } from "./config.mjs";
+import { HOME, RUNS, loadConfig, resolveBin, tierModel, agyModels, forgetAgyModels } from "./config.mjs";
 
 const cfg = loadConfig();
 const argv = process.argv.slice(2);
@@ -50,10 +51,14 @@ if (opt.promptFile) task = readFileSync(opt.promptFile === "-" ? 0 : opt.promptF
 if (!task.trim()) die("empty task");
 const tier = cfg.tiers[worker]?.[opt.tier];
 if (!tier) die(`unknown tier ${opt.tier} (light | standard | heavy)`);
-opt.model ||= tier.model;
-opt.effort ||= tier.effort || "";
 const bin = resolveBin(worker, cfg);
 if (!bin) die(`${worker} CLI not found — install it (skill agent-delegation:setup) or set ${worker.toUpperCase()}_BIN`);
+let fromLevel = false;
+if (!opt.model) ({ model: opt.model, fromLevel } = tierModel(worker, tier, bin));
+if (!opt.model) die(tier.level
+  ? `no agy model at level "${tier.level}" in \`agy models\` (${agyModels(bin).map((m) => m.name).join(", ") || "empty list"}) — set config "tiers.agy.${opt.tier}"`
+  : `tier ${opt.tier} of ${worker} names no model — set config "tiers.${worker}.${opt.tier}"`);
+opt.effort ||= tier.effort || "";
 mkdirSync(opt.cd, { recursive: true });
 
 const PREAMBLE = `[Delegated task from Claude Code — not a chat with the user]
@@ -114,6 +119,8 @@ child.on("close", async (code) => {
   let answer = clean.trim();
   if (worker === "codex" && existsSync(lastFile)) { answer = readFileSync(lastFile, "utf8").trim() || answer; rmSync(lastFile); }
   const secs = Math.round((Date.now() - t0) / 1000);
+  // a cached catalog named a model agy no longer knows → drop the cache so the next run re-reads `agy models`
+  if (fromLevel && /invalid model selection|not recognized as a known model/i.test(clean)) forgetAgyModels();
   // Codex prints "tokens used <n>" (total only).
   const tokens = Number((clean.match(/tokens used\s*\n?\s*([\d,.]+)/i) || [])[1]?.replace(/[,.]/g, "")) || null;
   appendFileSync(join(RUNS, "delegations.jsonl"), JSON.stringify({

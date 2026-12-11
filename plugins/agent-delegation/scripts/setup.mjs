@@ -95,10 +95,11 @@ function doctor() {
     }
   }
 
-  if (flag("--json")) { console.log(JSON.stringify({ ok: checks.every((c) => c.ok), checks }, null, 2)); return; }
+  const ok = checks.every((c) => c.ok);
+  process.exitCode = ok ? 0 : 1;
+  if (flag("--json")) { console.log(JSON.stringify({ ok, checks }, null, 2)); return; }
   console.log("| | Piece | State | Fix |\n|---|---|---|---|");
   for (const c of checks) console.log(`| ${c.ok ? "✅" : "❌"} | ${c.piece} | ${c.detail.replace(/\|/g, "\\|")} | ${c.ok ? "" : c.fix} |`);
-  process.exitCode = checks.every((c) => c.ok) ? 0 : 1;
 }
 
 function configure(dry) {
@@ -122,8 +123,8 @@ function configure(dry) {
   let toml = existsSync(CODEX_TOML) ? readFileSync(CODEX_TOML, "utf8") : "";
   const sec = sandboxSection(toml);
   if (!sec) toml = `${toml.replace(/\s*$/, toml ? "\n\n" : "")}[sandbox_workspace_write]\nnetwork_access = true\n`;
-  else if (/^\s*network_access\s*=/m.test(sec[1])) toml = toml.replace(sec[0], sec[0].replace(/^(\s*network_access\s*=\s*).*$/m, "$1true"));
-  else toml = toml.replace(sec[0], sec[0].replace(/\n/, "\nnetwork_access = true\n"));
+  else if (/^\s*network_access\s*=/m.test(sec[1])) toml = toml.replace(sec[0], () => sec[0].replace(/^(\s*network_access\s*=\s*).*$/m, "$1true"));
+  else toml = toml.replace(sec[0], () => sec[0].replace(/(\r?\n)|(?![\s\S])/, (_, newline) => `${newline || "\n"}network_access = true${newline || "\n"}`));
   write(CODEX_TOML, toml, `${CODEX_TOML} — [sandbox_workspace_write] network_access = true`);
 
   // 3. Codex global rules: recognise delegated runs
@@ -141,7 +142,7 @@ function configure(dry) {
 }
 
 // [sandbox_workspace_write] table of config.toml: match[0] = whole table, match[1] = its body
-function sandboxSection(toml) { return toml.match(/^\[sandbox_workspace_write\][^\n]*\n([\s\S]*?)(?=^\[|(?![\s\S]))/m); }
+function sandboxSection(toml) { return toml.match(/^\[sandbox_workspace_write\][^\n]*(?:\n|(?![\s\S]))([\s\S]*?)(?=^\[|(?![\s\S]))/m); }
 
 function installCommands() {
   const lines = IS_WIN

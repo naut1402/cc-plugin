@@ -18,6 +18,6 @@ try {
   }
   if (process.argv.includes("--verbose")) console.log(`bin: ${BIN}`);
 } catch (e) {
-  if (process.argv.includes("--verbose")) console.error(e.message);
+  console.error(`agent-delegation: cannot sync scripts: ${e.message}`);
+  process.exitCode = 1;
 }
-process.exit(0);

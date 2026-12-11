@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Rules for handing work from Claude Code to the Codex / Antigravity workers (agents codex-worker and agy-worker) — what to delegate and what stays in Claude, how to brief, which capability tier to name, how to react to a weak answer or a blocker. Load before spawning codex-worker / agy-worker or calling delegate.mjs, and when the user says "giao cho codex", "cho agy làm", "delegate", "tiết kiệm token Claude".
+description: Rules for handing work from Claude Code to the Codex / Antigravity workers (agents codex-worker and agy-worker) — what to delegate and what stays in Claude, how to brief, which capability tier to name, how to react to a weak answer or a blocker. Load before spawning codex-worker / agy-worker or calling delegate.mjs, and when the user asks in any language to hand work to Codex or Antigravity, delegate a task, or save Claude tokens by using a worker.
 user-invocable: true
 ---
 
@@ -17,7 +17,7 @@ user-invocable: true
 
 | Worker | Strengths | Limits |
 |--------|-----------|--------|
-| `codex-worker` | Edits files inside one folder (`--cd`), web search, Codex MCP servers / connectors | Sandbox: writes outside `--cd` are blocked |
+| `codex-worker` | Code edits, web search, Codex MCP servers / connectors | Sandbox: `workspace-write` permits writes in `--cd`, configured `sandbox_workspace_write.writable_roots`, and available temp roots such as `/tmp` and `$TMPDIR` unless excluded. Protected paths can still be read-only |
 | `agy-worker` | Web research, reading, drafting; cheap | Headless: only pre-approved tools; no code edits; web answers can be stale — check dates and versions |
 
 ## Brief checklist

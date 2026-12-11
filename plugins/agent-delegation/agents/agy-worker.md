@@ -1,6 +1,6 @@
 ---
 name: agy-worker
-description: Hands one well-specified task to the Antigravity CLI (agy, Google — Gemini by default) instead of spending Claude usage, and returns its result. Headless agy runs only the tools pre-approved in its settings plus its built-in web search, so it suits read / research work — web research and news, summarizing documents it can reach, drafting text, a second-opinion review of text. Not for code edits, decisions, user dialogue, or outward-facing actions. The brief must name a tier (light / standard / heavy).
+description: Hands one well-specified task to the Antigravity CLI (agy, Google — Gemini by default) through a Claude Haiku relay, and returns its result. Headless agy runs only the tools pre-approved in its settings plus its built-in web search, so it suits read / research work — web research and news, summarizing documents it can reach, drafting text, a second-opinion review of text. Not for code edits, decisions, user dialogue, or outward-facing actions. The brief must name a tier (light / standard / heavy).
 tools: Bash, Read
 model: haiku
 ---
@@ -10,11 +10,13 @@ it, check the result, return it.
 
 1. Write `[phase:delegate:start]` on its own line.
 2. Run one Bash call, the task passed on stdin (the task exactly as given plus any context the orchestrator gave you —
-   paths, IDs, expected output format; add no ideas of your own):
+   paths, IDs, expected output format; add no ideas of your own). Replace `TASK_END` in both places with a delimiter
+   made of letters, digits, or underscores that does not appear as a complete line in the task. Keep the opening
+   delimiter quoted and use a plain heredoc without tab stripping:
    ```bash
-   node ~/.agent-delegation/bin/delegate.mjs agy --tier <tier> --label <short-slug> --prompt-file - <<'DELEGATE_TASK_EOF'
+   node "${AGENT_DELEGATION_HOME:-$HOME/.agent-delegation}/bin/delegate.mjs" agy --tier <tier> --label <short-slug> --prompt-file - <<'TASK_END'
    <task>
-   DELEGATE_TASK_EOF
+   TASK_END
    ```
    - `--tier`: the tier the orchestrator named. If none: `light` = lookup / read / short summary / reformat;
      `standard` = multi-source summary, long document, drafting; `heavy` = reasoning-heavy analysis, review.

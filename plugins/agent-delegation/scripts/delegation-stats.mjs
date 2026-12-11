@@ -103,7 +103,7 @@ function runTask(r) {
 }
 
 // ---------- transcripts
-const MARK = /\[delegate (codex|agy) · [^\]]*?· exit (\S+) · log [^\]]*?(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(?:codex|agy))\.log\]/g;
+const MARK = /\[delegate (codex|agy) · [^\]]*?· exit (\S+) · log [^\]]*?(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(?:codex|agy)(?:-[0-9a-f]{32})?)\.log\]/g;
 const PROJ = expand(opts.projects || join(HOME, ".claude", "projects"));
 const textOf = (c) => typeof c === "string" ? c : Array.isArray(c) ? c.map((b) => b?.type === "text" ? b.text : b?.type === "tool_result" ? textOf(b.content) : "").join("\n") : "";
 const parse = (file) => readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
@@ -153,7 +153,7 @@ for (const pd of projDirs) {
       const ep = {
         key: `${sid}/${agentId}`, sid, agentId, via: meta.agentType || "subagent", description: meta.description || "",
         relayModel: meta.model || "", runIds: [...new Set(marks.map((m) => m.runId))], relayFollowups: Math.max(0, prompts.length - 1),
-        relayTokens, startMs: Date.parse(events[0]?.timestamp) || 0, cwd: events[0]?.cwd || "", branch: events[0]?.gitBranch || "",
+        relayTokens, human: "unknown", humanText: "", startMs: Date.parse(events[0]?.timestamp) || 0, cwd: events[0]?.cwd || "", branch: events[0]?.gitBranch || "",
       };
       episodes.push(ep);
       if (!subBySid.has(sid)) subBySid.set(sid, []);
@@ -172,7 +172,7 @@ for (const pd of projDirs) {
     const events = raw.split(/\r?\n/).filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
     const direct = shellMarkers(events).map((m) => ({
       key: `${sid}/${m.runId}`, sid, agentId: "", via: "direct", description: "", runIds: [m.runId], relayFollowups: 0,
-      relayTokens: 0, startMs: m.ts, deliveryIdx: m.idx, deliveryMs: m.ts,
+      relayTokens: 0, human: "unknown", humanText: "", startMs: m.ts, deliveryIdx: m.idx, deliveryMs: m.ts,
     }));
     episodes.push(...direct);
     const mine = [...subs, ...direct];
@@ -255,9 +255,14 @@ for (const ep of episodes) {
   ep.title = ep.labels[0] || ep.description || taskText.split("\n").find((l) => l.trim())?.slice(0, 60) || ep.key;
 }
 
+const EXCL = !opts.all && cfg.excludeLabels ? new RegExp(cfg.excludeLabels, "i") : null;
+const isTrial = (e) => EXCL && e.labels.length > 0 && e.labels.every((l) => EXCL.test(l));
+const trials = episodes.filter(isTrial).length;
+
 // redo: the same session hands a similar task to the same worker again within 90 min
 const words = (ep) => new Set(tokensOf(`${ep.labels.join(" ")} ${ep.description}`).trim().split(" ").filter((w) => w.length > 2));
-const bySid = Map.groupBy ? Map.groupBy(episodes.filter((e) => e.sid), (e) => e.sid) : groupBy(episodes.filter((e) => e.sid), (e) => e.sid);
+const redoCandidates = episodes.filter((e) => e.sid && !isTrial(e));
+const bySid = (Map.groupBy || groupBy)(redoCandidates, (e) => e.sid);
 for (const list of bySid.values()) {
   list.sort((a, b) => a.startMs - b.startMs);
   list.forEach((a, i) => {
@@ -276,9 +281,6 @@ for (const ep of episodes) {
 }
 
 // ---------- filter + report
-const EXCL = !opts.all && cfg.excludeLabels ? new RegExp(cfg.excludeLabels, "i") : null;
-const isTrial = (e) => EXCL && e.labels.length > 0 && e.labels.every((l) => EXCL.test(l));
-const trials = episodes.filter(isTrial).length;
 const sel = episodes.filter((e) => !isTrial(e) && (!opts.since || e.date >= opts.since) && (!opts.task || e.taskId === opts.task) && (!opts.type || e.type === opts.type) && (!opts.worker || e.worker === opts.worker))
   .sort((a, b) => a.startMs - b.startMs);
 

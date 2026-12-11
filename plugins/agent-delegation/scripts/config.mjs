@@ -34,11 +34,11 @@ export const DEFAULTS = {
   scratch: join(tmpdir(), "agent-delegate"), // working folder when --cd is not given
   timeout: 540, // seconds; fits one 10-minute Bash call
   codexMcp: null, // null = keep every configured Codex MCP server; array = keep only these (plus --mcp)
-  traceModule: "", // optional ESM module exporting sendTrace(trace) — e.g. a Langfuse sender
+  traceModule: "", // optional ESM module exporting sendTrace(trace, { signal })
   bins: {}, // optional { codex: "<path>", agy: "<path>" }
   runsDirs: [], // extra run-log folders read by the stats script
   taskTypes: null, // optional [{ type, match }] (match = case-insensitive regex) — replaces the built-in rules
-  excludeLabels: "^(ping|smoke|setup-smoke-test|[a-z]*-?test|test-[a-z-]+)$", // trial runs left out of the stats (--all keeps them)
+  excludeLabels: "^(ping|smoke|setup-smoke-test|test|[a-z]+-test|test-[a-z-]+)$", // trial runs left out of the stats (--all keeps them)
   taskIdPattern: "", // optional regex with one capture group for task IDs (default: letters + digits, e.g. V-009, U00344)
 };
 
@@ -68,14 +68,36 @@ export function resolveBin(worker, cfg = loadConfig()) {
 
 // agy model catalog (`agy models`: "<id>\t<name>" lines), cached one day in <data>/agy-models.json.
 export const AGY_MODEL_CACHE = join(DATA, "agy-models.json");
-export function agyModels(bin, { refresh = false } = {}) {
-  if (!refresh && existsSync(AGY_MODEL_CACHE)) {
+function cachedAgyModels() {
+  if (existsSync(AGY_MODEL_CACHE)) {
     try {
       const c = JSON.parse(readFileSync(AGY_MODEL_CACHE, "utf8"));
       if (Date.now() - c.at < 864e5 && c.models?.length) return c.models;
     } catch { /* rebuild */ }
   }
-  const r = spawnSync(bin, ["models"], { encoding: "utf8", timeout: 60000, windowsHide: true });
+}
+
+// Only fixed flags and simple model names/durations may go through a batch shim. Task text goes over stdin.
+export const isAgyShim = (bin) => IS_WIN && /\.cmd$/i.test(bin);
+export function agyCommand(bin, args) {
+  if (!isAgyShim(bin)) return { bin, args, shell: false };
+  if (/["%!\r\n]/.test(bin) || args.some((s) => !s || /[^a-z0-9_.: ()-]/i.test(s))) {
+    throw new Error("unsupported agy .cmd path or argument — configure AGY_BIN to the native executable");
+  }
+  return { bin: `"${bin}"`, args: args.map((s) => `"${s}"`), shell: true };
+}
+
+export function agyModels(bin, { refresh = false, timeout = 60000 } = {}) {
+  if (!refresh) {
+    const cached = cachedAgyModels();
+    if (cached) return cached;
+  }
+  if (timeout <= 0) return [];
+  const cmd = agyCommand(bin, ["models"]);
+  const r = spawnSync(cmd.bin, cmd.args, {
+    encoding: "utf8", timeout: Math.min(60000, Math.ceil(timeout)), killSignal: "SIGKILL", windowsHide: true, shell: cmd.shell,
+  });
+  if (r.status !== 0) return [];
   const models = String(r.stdout || "").split(/\r?\n/).map((l) => l.split("\t")).filter((p) => p.length >= 2 && p[1].trim())
     .map(([id, name]) => ({ id: id.trim(), name: name.trim() }));
   if (models.length) { mkdirSync(DATA, { recursive: true }); writeFileSync(AGY_MODEL_CACHE, JSON.stringify({ at: Date.now(), models })); }
@@ -95,13 +117,15 @@ export function pickByLevel(models, level) {
   return models.filter((m) => m.name.toLowerCase().endsWith(suffix)).sort(newer)[0]?.name || "";
 }
 
-// Model for one tier: the explicit model, else (agy) the newest model at the tier's level. Returns { model, fromLevel }.
-export function tierModel(worker, tier, bin) {
+// Model for one tier: the explicit model, else (agy) the newest model at the tier's level.
+export function tierModel(worker, tier, bin, deadline = Infinity) {
   if (tier.model) return { model: tier.model, fromLevel: false };
   if (!tier.level || worker !== "agy" || !bin) return { model: "", fromLevel: false };
-  let model = pickByLevel(agyModels(bin), tier.level);
-  if (!model) model = pickByLevel(agyModels(bin, { refresh: true }), tier.level);
-  return { model, fromLevel: true };
+  const cached = cachedAgyModels() || [];
+  const model = pickByLevel(cached, tier.level);
+  if (model) return { model, fromLevel: true };
+  const models = agyModels(bin, { refresh: true, timeout: deadline - performance.now() });
+  return { model: pickByLevel(models, tier.level), fromLevel: true, models };
 }
 
 export function loadConfig() {

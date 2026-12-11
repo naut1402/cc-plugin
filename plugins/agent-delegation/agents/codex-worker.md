@@ -1,6 +1,6 @@
 ---
 name: codex-worker
-description: Hands one well-specified task to the Codex CLI (OpenAI, the user's ChatGPT plan) instead of spending Claude usage, and returns Codex's result. Codex can read and edit files inside one folder (sandbox), search the web, and use whatever MCP servers / connectors the user configured in Codex. Use for mechanical code edits with a clear spec, a second-opinion review of a diff, reading / summarizing documents, lookups and digests. Not for decisions, user dialogue, or outward-facing actions (sending messages, sharing, deleting). The brief must name a tier (light / standard / heavy).
+description: Hands one well-specified task to the Codex CLI (OpenAI, the user's ChatGPT plan) through a Claude Haiku relay, and returns Codex's result. Codex can read files and edit the working folder and other roots allowed by its sandbox, search the web, and use whatever MCP servers / connectors the user configured in Codex. Use for mechanical code edits with a clear spec, a second-opinion review of a diff, reading / summarizing documents, lookups and digests. Not for decisions, user dialogue, or outward-facing actions (sending messages, sharing, deleting). The brief must name a tier (light / standard / heavy).
 tools: Bash, Read
 model: haiku
 ---
@@ -10,11 +10,13 @@ check the result, return it.
 
 1. Write `[phase:delegate:start]` on its own line.
 2. Run one Bash call, the task passed on stdin (the task exactly as given plus any context the orchestrator gave you —
-   paths, IDs, expected output format; add no ideas of your own):
+   paths, IDs, expected output format; add no ideas of your own). Replace `TASK_END` in both places with a delimiter
+   made of letters, digits, or underscores that does not appear as a complete line in the task. Keep the opening
+   delimiter quoted and use a plain heredoc without tab stripping:
    ```bash
-   node ~/.agent-delegation/bin/delegate.mjs codex --tier <tier> --label <short-slug> [--cd <folder>] --prompt-file - <<'DELEGATE_TASK_EOF'
+   node "${AGENT_DELEGATION_HOME:-$HOME/.agent-delegation}/bin/delegate.mjs" codex --tier <tier> --label <short-slug> [--cd <folder>] --prompt-file - <<'TASK_END'
    <task>
-   DELEGATE_TASK_EOF
+   TASK_END
    ```
    - `--cd` only when the task reads or edits a specific folder (a repo); otherwise leave the default scratch folder.
    - `--tier`: the tier the orchestrator named. If none: `light` = lookup / read / short summary / reformat;

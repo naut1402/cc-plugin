@@ -8,5 +8,7 @@
   "journalSummaryHeading": "Work log",
   "journalSummaryBlock": "worklog",
   "journalDetailLabel": "details",
-  "weeklyReportFolder": "Report"
+  "weeklyReportFolder": "Report",
+  "weeklyReportGuide": "Agent/Weekly report guide",
+  "journalRequireTags": true
 }

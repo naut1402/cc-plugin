@@ -32,6 +32,10 @@ const SUMMARY_HEADING = cfg.journalSummaryHeading || "Work log";
 const SUMMARY_BLOCK = cfg.journalSummaryBlock || "worklog";
 const DETAIL_LABEL = cfg.journalDetailLabel || "details";
 const REPORT_FOLDER = (cfg.weeklyReportFolder || "Report").replace(/\/+$/, "");
+// The user's own report conventions page; `week` names it so every report run reads it.
+const REPORT_GUIDE = cfg.weeklyReportGuide || "";
+// When true, `log` refuses a summary line without --tags (weekly reports count by tags).
+const REQUIRE_TAGS = cfg.journalRequireTags === true;
 if (!BASE || !TOKEN) die(`Missing SB_URL/SB_TOKEN — set env vars or create one of:\n  ${CONFIG_FILES.join("\n  ")}`);
 
 // The bearer token never travels over plain HTTP, except to this machine or with explicit opt-in.
@@ -44,7 +48,9 @@ if (!["http:", "https:"].includes(baseUrl.protocol)) die(`Unsupported URL scheme
 
 const USAGE = `Usage: node sb.mjs <command> [args]
   ls [prefix] [--all] [--limit N]   list pages (newest first); --all includes attachments
-  get <page>                        print page content
+  get <page> [--block <id>]         print page content; --block prints only the section from the line with
+                                    anchor $id up to the next "---" line
+  links <page> | links --file <f>   check links: every [[page]] exists, every [[page$id]] has exactly one $id
   put <page> [file] [--force]       write page from file or stdin; refuses to overwrite without --force
   append <page> [file]              append text (file or stdin) to page, creates page if missing
   block <page> <id> [file] [--adopt <old-file>]
@@ -68,11 +74,13 @@ const USAGE = `Usage: node sb.mjs <command> [args]
   log <id> <summary...> [--detail <file>] [--date YYYY-MM-DD] [--time HH:MM]
                                     journal entry: upsert block $id from <file> on the day's detail page, then upsert one
                                     "- HH:MM <summary> ([[detail$id|label]])" line in the journal's summary block;
-                                    --tags "a b/c" appends those hashtags to the line (space or comma separated)
+                                    --tags "a b/c" appends those hashtags to the line (space or comma separated);
+                                    required when journalRequireTags is true in the config
   week [YYYY-Www|YYYY-MM-DD] [--tasks] [--tag T,...]
-                                    ISO week (default: current): summary lines of each day's journal with their tags,
-                                    lines per tag and per root tag, report page path; --tasks adds open tasks whose
-                                    root tag occurs that week (plus --tag roots), in one pass over the space
+                                    ISO week (default: current): report, previous report and report guide pages,
+                                    summary lines of each day's journal with their tags and detail link (page$id),
+                                    lines per tag and per root tag, checks (untagged lines, ids on several lines);
+                                    --tasks adds open tasks whose root tag occurs that week (plus --tag roots)
   upload <local-file> <remote-path> upload attachment (image, pdf, ...)
   download <remote-path> <local>    download attachment
 Page names omit ".md" (e.g. "Journal/2026-10-16"); paths with another extension are used as-is.`;
@@ -379,7 +387,18 @@ function isoWeek(arg) {
 const reportPage = (wk) => `${REPORT_FOLDER}/${wk.year}/week-${String(wk.week).padStart(2, "0")}`;
 const rootTag = (t) => t.split("/")[0];
 
-// Summary lines of one day's journal → { time, text, tags, anchor }; text without the detail link and hashtags.
+// Section owned by anchor $id: from its line up to the next "---" line. null when missing; dies when ambiguous.
+function blockOf(text, id, where) {
+  const lines = text.split(/\r?\n/);
+  const starts = lines.flatMap((l, i) => (anchorRe(id).test(l) ? [i] : []));
+  if (starts.length > 1) die(`Anchor $${id} occurs ${starts.length} times in ${where}`, 5);
+  if (!starts.length) return null;
+  let e = lines.findIndex((l, i) => i > starts[0] && isRule(l));
+  if (e < 0) e = lines.length;
+  return lines.slice(starts[0], e).join("\n").replace(/\s+$/, "") + "\n";
+}
+
+// Summary lines of one day's journal → { time, text, tags, anchor, link }; text without the detail link and hashtags.
 function summaryLines(text, date) {
   const lines = text.split(/\r?\n/);
   const s = lines.findIndex((l) => anchorRe(`${SUMMARY_BLOCK}-${date}`).test(l));
@@ -388,11 +407,13 @@ function summaryLines(text, date) {
   for (let i = s + 1; i < lines.length && !isRule(lines[i]); i++) {
     const m = lines[i].match(/^\s*[-*]\s+(\d{2}:\d{2})\s+(.*)$/);
     if (!m) continue;
-    const anchor = m[2].match(/\$([A-Za-z0-9][\w-]*)[|\]]/)?.[1] ?? "";
+    const target = m[2].match(/\[\[([^\]|$]*)\$([A-Za-z0-9][\w-]*)[|\]]/);
+    const anchor = target?.[2] ?? m[2].match(/\$([A-Za-z0-9][\w-]*)[|\]]/)?.[1] ?? "";
+    const link = target ? `${target[1] || `${JOURNAL_FOLDER}/${date}`}$${anchor}` : "";
     const body = m[2].replace(/\s*\(\[\[[^\]]*\]\]\)/g, "");
     // "#15603" style issue / PR references in the text are not tags
     const tags = [...body.replace(/`[^`]*`/g, "").matchAll(HASHTAG)].map((x) => x[2]).filter((t) => !/^\d/.test(t));
-    out.push({ time: m[1], text: body.replace(HASHTAG, (m, pre, t) => (/^\d/.test(t) ? m : pre)).replace(/\s+/g, " ").trim(), tags, anchor });
+    out.push({ time: m[1], text: body.replace(HASHTAG, (m, pre, t) => (/^\d/.test(t) ? m : pre)).replace(/\s+/g, " ").trim(), tags, anchor, link });
   }
   return out;
 }
@@ -413,10 +434,38 @@ switch (cmd) {
     break;
   }
   case "get": {
+    const id = opt(args, "--block");
     if (!args[0]) die(USAGE);
     const text = await readText(toPath(args[0]));
     if (text === null) die(`Not found: ${args[0]}`, 2);
-    process.stdout.write(text);
+    if (id === undefined) { process.stdout.write(text); break; }
+    const block = blockOf(text, id, args[0]);
+    if (block === null) die(`No block $${id} in ${args[0]}`, 2);
+    process.stdout.write(block);
+    break;
+  }
+  case "links": {
+    const file = opt(args, "--file");
+    if (!file && !args[0]) die(USAGE);
+    const text = file ? readFileSync(file, "utf8") : await readText(toPath(args[0]));
+    if (text === null) die(`Not found: ${args[0]}`, 2);
+    // [[page]], [[page|label]], [[page$id|label]] (label pipe may be escaped as \| inside tables)
+    const wanted = [...text.matchAll(/\[\[([^\]|\\]+)/g)].map((x) => {
+      const [page, id] = x[1].split("$");
+      return [page.trim(), id?.trim()];
+    }).filter(([p]) => p && !/^https?:/.test(p));
+    const pages = {};
+    for (const page of new Set(wanted.map(([p]) => p))) pages[page] = await readText(toPath(page));
+    let bad = 0;
+    for (const [page, id] of wanted) {
+      const t = pages[page];
+      if (t === null) { bad++; console.log(`NO PAGE\t${page}${id ? "$" + id : ""}`); continue; }
+      if (!id) continue;
+      const n = t.split(/\r?\n/).filter((l) => anchorRe(id).test(l)).length;
+      if (n !== 1) { bad++; console.log(`${n ? `ANCHOR x${n}` : "NO ANCHOR"}\t${page}$${id}`); }
+    }
+    console.log(`-- ${wanted.length} link(s) to ${Object.keys(pages).length} page(s), ${bad} broken`);
+    if (bad) process.exit(7);
     break;
   }
   case "put": {
@@ -459,6 +508,7 @@ switch (cmd) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) die("Date must be YYYY-MM-DD");
     if (!/^\d{2}:\d{2}$/.test(time)) die("Time must be HH:MM");
     if (/[\r\n]/.test(summary)) die("Summary must be a single line");
+    if (REQUIRE_TAGS && !tags.length) die('--tags is required (journalRequireTags): one tag per axis of the user\'s tag guide, e.g. --tags "shop/login type/bug"');
     const journalPath = await ensureJournal(date);
     const detailPath = await ensureDetail(date);
     if (detailFile) console.log(await upsertBlock(detailPath, id, readInput(detailFile)));
@@ -622,9 +672,16 @@ switch (cmd) {
     const report = reportPage(wk);
     const prev = reportPage(isoWeek(ymd(new Date(Date.parse(wk.days[0] + "T00:00:00Z") - 864e5))));
     const prevExists = (await readText(toPath(prev))) !== null;
-    console.log(`# week ${wk.label} ${wk.days[0]}..${wk.days[6]}\n# report ${report}\n# previous ${prev}${prevExists ? "" : " (missing)"}`);
-    console.log(`\n## lines (${rows.length}; untagged ${rows.filter((r) => !r.tags.length).length})\ndate\ttime\ttags\tanchor\ttext`);
-    for (const r of rows) console.log(`${r.date}\t${r.time}\t${r.tags.map((t) => "#" + t).join(" ")}\t${r.anchor}\t${r.text}`);
+    const guide = REPORT_GUIDE ? `${REPORT_GUIDE}${(await readText(toPath(REPORT_GUIDE))) === null ? " (missing)" : ""}` : "(not set: weeklyReportGuide in the config)";
+    console.log(`# week ${wk.label} ${wk.days[0]}..${wk.days[6]}\n# report ${report}\n# previous ${prev}${prevExists ? "" : " (missing)"}\n# guide ${guide}`);
+    console.log(`\n## lines (${rows.length}; untagged ${rows.filter((r) => !r.tags.length).length})\ndate\ttime\ttags\tlink\ttext`);
+    for (const r of rows) console.log(`${r.date}\t${r.time}\t${r.tags.map((t) => "#" + t).join(" ")}\t${r.link || r.anchor}\t${r.text}`);
+    const byId = {};
+    for (const r of rows) if (r.anchor) (byId[r.anchor] ??= []).push(r.date);
+    const repeated = Object.entries(byId).filter(([, d]) => d.length > 1);
+    const untagged = rows.filter((r) => !r.tags.length);
+    console.log(`\n## checks\nuntagged lines\t${untagged.length}${untagged.length ? "\t" + untagged.map((r) => `${r.date} ${r.time}`).join(", ") : ""}`);
+    console.log(`same id on several lines (one piece of work logged twice, or a generic id)\t${repeated.length}${repeated.length ? "\t" + repeated.map(([id, d]) => `${id} (${d.join(", ")})`).join("; ") : ""}`);
     const count = (key) => {
       const c = {};
       for (const r of rows) new Set(r.tags.map(key)).forEach((t) => (c[t] = (c[t] || 0) + 1));

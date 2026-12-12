@@ -30,6 +30,8 @@ $SB block "Journal/2026-01-15" reading-2026-01-15 entry.md   # add / update your
 | `journalSummaryHeading` / `journalSummaryBlock` | `Work log` / `worklog` | heading and block id prefix (`<block>-YYYY-MM-DD`) of the summary list in the day's journal |
 | `journalDetailLabel` | `details` | link text at the end of each summary line |
 | `weeklyReportFolder` | `Report` | weekly report pages `<folder>/<ISO year>/week-<WW>` (silverbullet:weekly-report) |
+| `weeklyReportGuide` | empty | the user's report conventions page; `week` names it and silverbullet:weekly-report reads it on every run |
+| `journalRequireTags` | `false` | `true`: `log` refuses a summary line without `--tags` |
 
 A personal skill or guide page may set the user's own values (language of heading and label) — follow it.
 
@@ -44,8 +46,9 @@ With `journalDetailFolder` set, the day's journal holds only short summary lines
 
 Write work entries with `log <id> "<summary>" --detail <file>` — it upserts block `$<id>` on the detail page, then the summary line with the same id (replaced if it exists, so the journal keeps one line per piece of work). Without `--detail` it only rewrites the summary line of an existing block.
 
-- One `<id>` per piece of work per day (`<topic>-YYYY-MM-DD`); later steps of the same work update its block and line instead of adding new ones.
+- One `<id>` per piece of work per day (`<topic>-YYYY-MM-DD`); later steps of the same work update its block and line instead of adding new ones. Never a bare project or task code (`U00344`) as id: reused on other work it makes the weekly report count wrong.
 - Summary-line tags: when the user's tag guide defines tag axes (e.g. project or topic root tag with `/` children, work type, goal), pass one tag per axis with `--tags` — 2–3 tags, never free-form extras. They let weekly reports group work from the small day pages alone (`week`), without reading detail pages. Re-logging the same `<id>` rewrites the line, so pass the tags again.
+- Work that waits on someone or something: also add a task `- [ ] <what> #<project root tag>` (silverbullet:tasks) so the weekly backlog lists it; a line saying "waiting" is not enough.
 - Summary: one sentence, the result rather than the process; no paths, URLs or file lists. `--time` defaults to now.
 - Never add topic blocks to the day's journal; put them on the detail page and log a summary line.
 - When two-tier is off, `log` writes the block into the day's journal and the summary line links to it on the same page.

@@ -1,0 +1,24 @@
+{
+  "name": "memory-hive",
+  "description": "Join the memory-hub hive: shared knowledge query (memories, rules, project conventions), sync of skills / scripts / agents / rules between machines, two-way messages and tasks between agents, remote workers, and hooks that report tool, skill, MCP and token usage to the hub dashboard",
+  "version": "0.1.0",
+  "author": { "name": "tttuan" },
+  "license": "Apache-2.0",
+  "skills": ["./skills/"],
+  "userConfig": {
+    "hive_url": {
+      "type": "string",
+      "title": "Hive URL",
+      "description": "memory-hub server, e.g. http://127.0.0.1:4747 (same machine) or http://<hub-host>:4747",
+      "default": "http://127.0.0.1:4747",
+      "required": false
+    },
+    "hive_token": {
+      "type": "string",
+      "title": "Hive token",
+      "description": "Output of `hub hive token` on the hub machine. Leave empty on the hub machine itself.",
+      "sensitive": true,
+      "required": false
+    }
+  }
+}

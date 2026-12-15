@@ -3,6 +3,7 @@
 //   node hive.mjs doctor                         where the hive is, token ok?, this agent's identity, spool
 //   node hive.mjs config --url <url> [--token <t>] [--recall on|off] [--wake on|off] [--off|--on]
 //   node hive.mjs flush                          send spooled telemetry now
+//   node hive.mjs guide [show|install|remove] [--force]   user-scope rule: use the hive for task / project knowledge
 //   node hive.mjs worker [--name n] [--cwd dir] [--command "claude -p --output-format json"] [--once] [--dry-run]
 //                                                join as a remote worker: claim runnable tasks of this project and run them headless
 import fs from 'node:fs';
@@ -10,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { config, identity, api, flush, spoolInfo, readJson, writeJson, STATE } from './client.mjs';
+import { guideStatus, installGuide, removeGuide } from './guide.mjs';
 
 const args = (() => {
   const a = { _: [] }; const v = process.argv.slice(2);
@@ -26,6 +28,8 @@ async function doctor() {
   console.log(`hive url   ${cfg.url}\ntoken      ${cfg.token ? `set (${cfg.token.slice(0, 4)}…)` : 'missing'}\nagent      ${id.agent}  (project ${id.project}, machine ${id.machine})`);
   console.log(`options    recall=${!!cfg.recall} wakeOnRequest=${cfg.wakeOnRequest !== false}${cfg.disabled ? ' DISABLED' : ''}`);
   const s = spoolInfo(); console.log(`spool      ${s.lines} event(s) waiting`);
+  const g = guideStatus();
+  console.log(`guide      ${!g.exists ? 'not installed (hive.mjs guide install)' : !g.ours ? `${g.file} exists, not ours` : g.upToDate ? `installed v${g.installed} · ${g.file}` : `v${g.installed} installed, v${g.current} available (hive.mjs guide install)`}`);
   try {
     const b = await api('POST', '/api/hive/hello', { mode: id.mode }, { id, cfg, timeout: 4000 });
     console.log(`hub        reachable · ${b.online} other agent(s) online · ${b.unread.length} unread · ${b.tasks.length} open task(s) for you`);
@@ -161,6 +165,11 @@ try {
   else if (cmd === 'config') setConfig();
   else if (cmd === 'flush') { const id = identity(process.cwd()); console.log(`sent ${await flush(id)} event(s)`); }
   else if (cmd === 'worker') await worker();
-  else { console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 8).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); }
+  else if (cmd === 'guide') {
+    const sub = args._[1] || 'show';
+    const res = sub === 'install' ? installGuide({ force: !!args.force }) : sub === 'remove' ? removeGuide() : guideStatus();
+    console.log(JSON.stringify(res, null, 2));
+  }
+  else { console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 9).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); }
 } catch (e) { console.error(e.message); process.exitCode = 1; }
 

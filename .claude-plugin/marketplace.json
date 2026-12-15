@@ -56,6 +56,11 @@
       "name": "agent-delegation",
       "description": "Delegate work from Claude Code to the Codex CLI and Antigravity CLI: one-prompt setup of both workers, relay agents with capability tiers, delegation stats and feedback analysis per task",
       "source": "./plugins/agent-delegation"
+    },
+    {
+      "name": "memory-hive",
+      "description": "Join the memory-hub hive: shared knowledge query, sync of skills / scripts / agents / rules between machines, two-way messages and tasks between agents, remote workers, and usage telemetry for the hub dashboard",
+      "source": "./plugins/memory-hive"
     }
   ]
 }

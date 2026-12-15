@@ -1,8 +1,8 @@
 ---
 name: hive-setup
-description: Connects this machine to a memory-hub hive and optionally starts it as a remote worker — sets the hub URL and token, checks the connection, tunes options (knowledge recall at prompt, wake on request, telemetry off), and runs the worker loop that claims runnable hive tasks of a repo and executes them headless with Claude Code. Use when the user says "connect to the hive", "join hive", "hive setup", "hive token", "make this machine a worker", "remote worker", or when hive tools report the hub unreachable / 401.
+description: Connects this machine to a memory-hub hive and optionally starts it as a remote worker — sets the hub URL and token, checks the connection, installs the user-scope rule that makes every session use the hive for task / project knowledge, tunes options (knowledge recall at prompt, wake on request, telemetry off), and runs the worker loop that claims runnable hive tasks of a repo and executes them headless with Claude Code. Use when the user says "connect to the hive", "join hive", "hive setup", "hive token", "make this machine a worker", "remote worker", or when hive tools report the hub unreachable / 401.
 user-invocable: true
-argument-hint: "[doctor | connect <url> | worker <repo dir>]"
+argument-hint: "[doctor | connect <url> | guide | worker <repo dir>]"
 ---
 
 # Hive setup
@@ -29,7 +29,27 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/hive.mjs doctor
    Without options: the user runs `node ${CLAUDE_PLUGIN_ROOT}/scripts/hive.mjs config --url http://<hub>:4747 --token <token>`.
 3. Run `doctor` again. On the hub machine itself no token is needed (read from `~/.memory-hub/hive.json`).
 
-## 3. Options (`hive.mjs config`)
+## 3. User-scope guidance (after `doctor` says reachable)
+
+Offer it at the end of every setup: it writes `~/.claude/rules/memory-hive.md`, which Claude Code loads in every
+session of every project, telling the agent to look task / project knowledge up with `hive_query`, save it with
+`hive_remember` (project + task id in tags), track follow-ups as hive tasks, and never put secrets or personal data in
+the hive. Ask first (it changes every session on the machine), then:
+
+```sh
+node ${CLAUDE_PLUGIN_ROOT}/scripts/hive.mjs guide install     # show = status, remove = take it out
+```
+
+| Result | Meaning |
+|---|---|
+| `installed` / `updated` | written; takes effect in new sessions |
+| `unchanged` | already the current version |
+| `… was not written by memory-hive` | the user has their own file with that name: show it, use `--force` only if they agree (a `.bak` copy is kept) |
+
+`doctor` reports whether the guide is installed and up to date; after a plugin update with a newer guide, run
+`guide install` again. Uninstalling the plugin does not delete the file: run `guide remove` first.
+
+## 4. Options (`hive.mjs config`)
 
 | Flag | Effect |
 |---|---|
@@ -37,7 +57,7 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/hive.mjs doctor
 | `--wake off` | a direct `request` message no longer resumes the agent at stop |
 | `--off` / `--on` | pause / resume all hooks (telemetry and message delivery) |
 
-## 4. Remote worker
+## 5. Remote worker
 
 A worker claims `runnable` tasks of its project (or tasks without a project) and runs each one headless:
 

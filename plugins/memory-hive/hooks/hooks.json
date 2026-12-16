@@ -1,5 +1,5 @@
 {
-  "description": "memory-hive: telemetry to the hub (tool / skill / MCP / subagent / command counts, token usage) and delivery of hive messages and tasks",
+  "description": "memory-hive: telemetry to the hub (tool / skill / MCP / subagent / command counts, token usage; optional redacted activity log, option activity_log) and delivery of hive messages and tasks",
   "hooks": {
     "SessionStart": [
       { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hive-hook.mjs", "SessionStart"], "timeout": 10 } ] }

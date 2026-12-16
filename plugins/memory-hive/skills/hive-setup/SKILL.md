@@ -1,8 +1,8 @@
 ---
 name: hive-setup
-description: Connects this machine to a memory-hub hive and optionally starts it as a remote worker — sets the hub URL and token, checks the connection, installs the user-scope rule that makes every session use the hive for task / project knowledge, tunes options (knowledge recall at prompt, wake on request, telemetry off, memory sync of this machine's memories to the hive), and runs the worker loop that claims runnable hive tasks of a repo and executes them headless with Claude Code. Use when the user says "connect to the hive", "join hive", "hive setup", "hive token", "make this machine a worker", "remote worker", "sync memory to the hive", "memory sync", or when hive tools report the hub unreachable / 401.
+description: Connects this machine to a memory-hub hive and optionally starts it as a remote worker — sets the hub URL and token, checks the connection, installs the user-scope rule that makes every session use the hive for task / project knowledge, tunes options (knowledge recall at prompt, wake on request, telemetry off, activity log detail level, memory sync of this machine's memories to the hive), and runs the worker loop that claims runnable hive tasks of a repo and executes them headless with Claude Code. Use when the user says "connect to the hive", "join hive", "hive setup", "hive token", "make this machine a worker", "remote worker", "sync memory to the hive", "memory sync", "activity log", "detailed activity", or when hive tools report the hub unreachable / 401.
 user-invocable: true
-argument-hint: "[doctor | connect <url> | guide | sync on|all|off | worker <repo dir>]"
+argument-hint: "[doctor | connect <url> | guide | sync on|all|off | activity basic|detail|full | worker <repo dir>]"
 ---
 
 # Hive setup
@@ -57,6 +57,7 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/hive.mjs guide install     # show = status, r
 | `--wake off` | a direct `request` message no longer resumes the agent at stop |
 | `--off` / `--on` | pause / resume all hooks (telemetry and message delivery) |
 | `--sync off\|on\|all` | memory sync (next section) |
+| `--activity-log basic\|detail\|full` | how much of each action the hooks send to the hub's activity log (last section) |
 
 ## 5. Memory sync
 
@@ -93,5 +94,20 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/hive.mjs worker --cwd <repo dir> [--name <n>]
 
 ## Telemetry sent by the hooks
 
-Tool / skill / MCP / subagent names with success, the first words of shell commands (paths reduced to file names),
-prompt length (not the text), and token counts per model from the transcript. Nothing else leaves the machine.
+Set the level with plugin option `activity_log` (wins when set), env `HIVE_ACTIVITY_LOG`, or
+`hive.mjs config --activity-log basic|detail|full`; `doctor` prints it. Every level also sends token counts per model
+from the transcript and session start / end.
+
+| Level | Adds to each event's `data` |
+|---|---|
+| `basic` (default) | nothing: tool / skill / MCP / subagent names with success, the first words of shell commands (paths reduced to file names), prompt length (not the text), error text of failed tools |
+| `detail` | `target`: file path (relative to the session folder, else `~/…`) for Read / Edit / Write / NotebookEdit, pattern + path for Glob / Grep, full shell command (≤500 chars), URL / search query, skill args (≤200), subagent type; MCP and other tools: argument names + short values (≤200). Also `desc` + `model` of subagents, `result_chars`, `error` (≤500), `ms` when the hook input has a duration, `cwd` (folder name) + `project` on tool, prompt and session-start events, `model` at session start |
+| `full` | `detail` + `input` (tool input JSON, ≤2000 chars) and `prompt` (prompt text, ≤2000 chars) |
+
+- `detail` and `full` mask secrets before anything is spooled (`scripts/activity.mjs`): bearer / Authorization
+  headers, `sk-…` / `ghp_…` / `github_pat_…` / `glpat-…` / Slack / Google / AWS keys, JWTs, private key blocks,
+  `password=` / `token=` / `secret=` / `api_key=` assignments, `user:pass@` in URLs, query params such as
+  `token` / `key` / `sig`, secret-named JSON fields. The hub redacts again on ingest. Masking is pattern based:
+  an unusual secret format can slip through.
+- `full` sends prompt text and file contents written by Write / Edit to every agent with the hub token: confirm with the
+  user first. Events go to `~/.memory-hive/spool.jsonl` and are sent in batches (every 25 events / 2 min, at Stop / SessionEnd).

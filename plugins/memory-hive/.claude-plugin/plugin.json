@@ -1,7 +1,7 @@
 {
   "name": "memory-hive",
-  "description": "Join the memory-hub hive: shared knowledge query (memories, rules, project conventions), sync of skills / scripts / agents / rules between machines, two-way messages and tasks between agents, remote workers, optional sync of this machine's memories to the hive, and hooks that report tool, skill, MCP and token usage to the hub dashboard",
-  "version": "0.3.1",
+  "description": "Join the memory-hub hive: shared knowledge query (memories, rules, project conventions), sync of skills / scripts / agents / rules between machines, two-way messages and tasks between agents, remote workers, optional sync of this machine's memories to the hive, and hooks that report tool, skill, MCP and token usage to the hub dashboard (optional detailed, redacted activity log)",
+  "version": "0.4.0",
   "author": { "name": "tttuan" },
   "license": "Apache-2.0",
   "skills": ["./skills/"],
@@ -24,6 +24,12 @@
       "type": "string",
       "title": "Memory sync",
       "description": "Publish this machine's memories to the hive at session start (only what changed): off | on (shareable only) | all (also personal: user memories, ~/.claude/CLAUDE.md, daily-assistant profile). Empty = setting in ~/.memory-hive/client.json (default off).",
+      "required": false
+    },
+    "activity_log": {
+      "type": "string",
+      "title": "Activity log",
+      "description": "How much of each agent action the hooks send to the hub's activity log: basic (names only) | detail (+ file paths, full shell commands, URLs / queries, skill args, subagent descriptions, MCP arguments, result size, errors) | full (+ tool input and prompt text, each up to 2000 chars). Secrets are masked before anything is sent. Empty = setting in ~/.memory-hive/client.json (default basic).",
       "required": false
     }
   }

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Claude Code hooks of the memory-hive plugin:  node hive-hook.mjs <EventName>  (hook input JSON on stdin)
 // - PostToolUse / PostToolUseFailure: append one telemetry line locally (no network) — tool, skill, MCP server,
-//   subagent type, command head; the spool is sent in batches.
+//   subagent type, command head; with activity_log detail / full also what the call touched (activity.mjs,
+//   redacted before it is spooled). The spool is sent in batches.
 // - SessionStart: say hello to the hive, inject unread messages / assigned tasks (only when there are some);
 //   start a detached memory sync when it is on and due (sync.mjs).
 // - UserPromptSubmit: deliver new messages; optional knowledge recall for the prompt (client.json "recall": true).
@@ -14,6 +15,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { config, identity, api, spool, spoolInfo, flush, readJson, writeJson, STATE, HOME } from './client.mjs';
 import { syncDue } from './sync.mjs';
+import { activityLevel, toolData, promptData, sessionData, clip } from './activity.mjs';
 
 const event = process.argv[2] || '';
 const FLUSH_LINES = 25; const FLUSH_AGE = 120_000;
@@ -37,10 +39,11 @@ export function commandHead(cmd) {
   return head.join(' ').slice(0, 60);
 }
 
-function toolEvents(inp, ok) {
+export function toolEvents(inp, ok, level = 'basic', ctx = {}) {
   const name = inp.tool_name || 'unknown';
   const i = inp.tool_input || {};
-  const ev = [{ type: 'tool_use', name, ok, session: inp.session_id, ...(ok ? {} : { data: { error: String(inp.error || '').slice(0, 300) } }) }];
+  const data = { ...(ok ? {} : { error: clip(inp.error || '', 300) }), ...toolData(inp, ok, level, ctx) };
+  const ev = [{ type: 'tool_use', name, ok, session: inp.session_id, ...(Object.keys(data).length ? { data } : {}) }];
   if (name === 'Skill' && (i.skill || i.command)) ev.push({ type: 'skill', name: String(i.skill || i.command).replace(/^\//, ''), ok, session: inp.session_id });
   if ((name === 'Agent' || name === 'Task')) ev.push({ type: 'subagent', name: i.subagent_type || 'general-purpose', ok, session: inp.session_id, data: i.model ? { model: i.model } : undefined });
   const mcp = name.match(/^mcp__(.+?)__(.+)$/);
@@ -110,16 +113,19 @@ async function main() {
   if (cfg.disabled) return;
   const id = identity(inp.cwd || process.cwd(), { session: inp.session_id });
   const opts = { id, cfg };
+  const level = activityLevel(cfg);
+  const ctx = { project: id.project };
 
   if (event === 'PostToolUse' || event === 'PostToolUseFailure') {
-    spool(toolEvents(inp, event === 'PostToolUse'));
+    spool(toolEvents(inp, event === 'PostToolUse', level, ctx));
     const s = spoolInfo();
     if (s.lines >= FLUSH_LINES || s.ageMs > FLUSH_AGE) await flush(id, { timeout: 1500 }).catch(() => {});
     return;
   }
 
   if (event === 'SessionStart') {
-    spool([{ type: 'session_start', session: inp.session_id, name: inp.source || 'startup' }]);
+    const data = sessionData(inp, level, ctx);
+    spool([{ type: 'session_start', session: inp.session_id, name: inp.source || 'startup', ...(data ? { data } : {}) }]);
     startMemorySync();
     const b = await api('POST', '/api/hive/hello', { mode: id.mode }, { ...opts, timeout: 2500 }).catch(() => null);
     await flush(id, { timeout: 1500 }).catch(() => {});
@@ -132,7 +138,7 @@ async function main() {
   }
 
   if (event === 'UserPromptSubmit') {
-    spool([{ type: 'prompt', session: inp.session_id, data: { chars: String(inp.prompt || '').length } }]);
+    spool([{ type: 'prompt', session: inp.session_id, data: promptData(inp, level, ctx) }]);
     const [msgs, recall] = await Promise.all([
       api('GET', '/api/hive/inbox?ack=1', undefined, { ...opts, timeout: 1500 }).catch(() => []),
       cfg.recall && String(inp.prompt || '').length > 15

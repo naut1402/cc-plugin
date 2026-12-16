@@ -7,8 +7,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { config, rememberConfig, identity, api, remoteTool, remoteJson, readJson, writeJson, STATE, HOME, expandHome, VERSION } from './client.mjs';
+import { ACTIVITY_LEVELS } from './activity.mjs';
 
-rememberConfig({ url: process.env.HIVE_URL, token: process.env.HIVE_TOKEN, memorySync: process.env.HIVE_MEMORY_SYNC?.toLowerCase() });
+const activityOpt = String(process.env.HIVE_ACTIVITY_LOG || process.env.CLAUDE_PLUGIN_OPTION_ACTIVITY_LOG || '').trim().toLowerCase();
+rememberConfig({ url: process.env.HIVE_URL, token: process.env.HIVE_TOKEN, memorySync: process.env.HIVE_MEMORY_SYNC?.toLowerCase(),
+  activityLog: ACTIVITY_LEVELS.includes(activityOpt) ? activityOpt : undefined });
 const cfg = config();
 const me = identity(process.env.HIVE_CWD || process.cwd());
 const INSTALLED = path.join(STATE, 'installed.json');

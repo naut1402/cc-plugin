@@ -3,6 +3,7 @@
 //   node hive.mjs doctor                         where the hive is, token ok?, this agent's identity, spool
 //   node hive.mjs config --url <url> [--token <t>] [--recall on|off] [--wake on|off] [--off|--on]
 //                        [--sync off|on|all] [--sync-interval <min>] [--sync-sources a,b] [--sync-exclude <regex,…>]
+//                        [--activity-log basic|detail|full]   how much of each action the hooks send (redacted)
 //   node hive.mjs flush                          send spooled telemetry now
 //   node hive.mjs sync [--dry-run] [--force] [--auto]   publish this machine's memories to the hive (only what changed)
 //   node hive.mjs guide [show|install|remove] [--force]   user-scope rule: use the hive for task / project knowledge
@@ -15,6 +16,7 @@ import { spawn } from 'node:child_process';
 import { config, identity, api, flush, spoolInfo, readJson, writeJson, STATE } from './client.mjs';
 import { guideStatus, installGuide, removeGuide } from './guide.mjs';
 import { runSync, syncStatus, syncDue, SYNC_MODES, SOURCES } from './sync.mjs';
+import { activityLevel, ACTIVITY_LEVELS } from './activity.mjs';
 
 const args = (() => {
   const a = { _: [] }; const v = process.argv.slice(2);
@@ -31,6 +33,8 @@ async function doctor() {
   console.log(`hive url   ${cfg.url}\ntoken      ${cfg.token ? `set (${cfg.token.slice(0, 4)}…)` : 'missing'}\nagent      ${id.agent}  (project ${id.project}, machine ${id.machine})`);
   console.log(`options    recall=${!!cfg.recall} wakeOnRequest=${cfg.wakeOnRequest !== false}${cfg.disabled ? ' DISABLED' : ''}`);
   const s = spoolInfo(); console.log(`spool      ${s.lines} event(s) waiting`);
+  const lvl = activityLevel(cfg); const fromEnv = activityLevel({}) !== 'basic';
+  console.log(`activity   ${lvl}${fromEnv ? ' (plugin option / env)' : ''}${lvl === 'basic' ? ' — names only (hive.mjs config --activity-log detail|full)' : lvl === 'detail' ? ' — + paths, commands, URLs, args, errors (redacted)' : ' — + tool input and prompt text (redacted)'}`);
   const y = syncStatus();
   console.log(`mem sync   ${y.mode}${y.mode === 'off' ? ' (hive.mjs config --sync on|all)' : ` · every ${y.intervalMin} min · ${y.tracked} tracked · last ${y.last || 'never'}`}${y.lastResult?.failed?.length ? ` · ${y.lastResult.failed.length} failed last run` : ''}`);
   const g = guideStatus();
@@ -58,6 +62,11 @@ function setConfig() {
     const list = String(args['sync-sources']).split(',').map((x) => x.trim()).filter(Boolean);
     if (list.some((x) => !SOURCES.includes(x))) throw new Error(`--sync-sources: ${SOURCES.join(', ')}`);
     (cur.sync ||= {}).sources = list;
+  }
+  if (args['activity-log'] !== undefined) {
+    const lvl = String(args['activity-log']).toLowerCase();
+    if (!ACTIVITY_LEVELS.includes(lvl)) throw new Error(`--activity-log: ${ACTIVITY_LEVELS.join(' | ')}`);
+    cur.activityLog = lvl;
   }
   if (args['sync-exclude'] !== undefined) (cur.sync ||= {}).exclude = String(args['sync-exclude']).split(',').map((x) => x.trim()).filter(Boolean);
   if (args.off) cur.disabled = true;
@@ -194,6 +203,9 @@ try {
     const res = sub === 'install' ? installGuide({ force: !!args.force }) : sub === 'remove' ? removeGuide() : guideStatus();
     console.log(JSON.stringify(res, null, 2));
   }
-  else { console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 10).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); }
+  else { // help = the comment block at the top of this file
+    const lines = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1);
+    console.log(lines.slice(0, lines.findIndex((l) => !l.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+  }
 } catch (e) { console.error(e.message); process.exitCode = 1; }
 

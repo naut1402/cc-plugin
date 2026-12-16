@@ -70,16 +70,27 @@ function decodeSlug(s) {
   return walk(m[1] ? `${m[1].toUpperCase()}:\\` : '/', m[2]);
 }
 const cwdCache = new Map();
+// Project names seen by earlier runs: a git call that times out on a busy machine must not rename a project
+// (a new name = new assets in the hive, the old ones left behind).
+const NAMES_FILE = path.join(STATE, 'sync-projects.json');
+let knownNames;
 function projectOfCwd(cwd) {
   if (!cwd) return null; // a folder that is gone still names the project (as the hub inventory does)
   const key = cwd.toLowerCase();
   if (cwdCache.has(key)) return cwdCache.get(key);
-  let name = path.basename(cwd);
+  knownNames ||= readJson(NAMES_FILE, {});
+  let name = path.basename(cwd); let sure = true;
   try {
-    const remote = execFileSync('git', ['-C', cwd, 'config', '--get', 'remote.origin.url'], { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const remote = execFileSync('git', ['-C', cwd, 'config', '--get', 'remote.origin.url'], { encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     if (remote) name = path.basename(remote).replace(/\.git$/, '');
-  } catch { /* not a repo */ }
+  } catch (e) {
+    // exit 1 = no remote, 128 = not a repo / folder gone: the folder name is the answer; anything else (timeout,
+    // git missing) is not, so keep the name an earlier run found
+    sure = e.status === 1 || e.status === 128;
+    if (!sure && knownNames[key]) name = knownNames[key];
+  }
   if (path.resolve(cwd).toLowerCase() === path.resolve(HOME).toLowerCase()) name = '~';
+  if (sure && knownNames[key] !== name) { knownNames[key] = name; try { writeJson(NAMES_FILE, knownNames); } catch { /* read-only home */ } }
   const p = { name, cwd };
   cwdCache.set(key, p);
   return p;

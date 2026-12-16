@@ -2,14 +2,18 @@
 // Claude Code hooks of the memory-hive plugin:  node hive-hook.mjs <EventName>  (hook input JSON on stdin)
 // - PostToolUse / PostToolUseFailure: append one telemetry line locally (no network) — tool, skill, MCP server,
 //   subagent type, command head; the spool is sent in batches.
-// - SessionStart: say hello to the hive, inject unread messages / assigned tasks (only when there are some).
+// - SessionStart: say hello to the hive, inject unread messages / assigned tasks (only when there are some);
+//   start a detached memory sync when it is on and due (sync.mjs).
 // - UserPromptSubmit: deliver new messages; optional knowledge recall for the prompt (client.json "recall": true).
 // - Stop / SessionEnd: token usage from the transcript (new lines only), flush the spool; on Stop a direct
 //   "request" message wakes the agent once (exit 2).
 // Never fails the agent: any error → exit 0 with no output.
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, identity, api, spool, spoolInfo, flush, readJson, writeJson, STATE } from './client.mjs';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { config, identity, api, spool, spoolInfo, flush, readJson, writeJson, STATE, HOME } from './client.mjs';
+import { syncDue } from './sync.mjs';
 
 const event = process.argv[2] || '';
 const FLUSH_LINES = 25; const FLUSH_AGE = 120_000;
@@ -88,6 +92,16 @@ function tokenEvents(inp) {
   });
 }
 
+/** Memory sync (off by default) runs detached: a first sync of a few hundred memories outlasts the hook timeout. */
+function startMemorySync() {
+  try {
+    if (!syncDue()) return;
+    const child = spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'hive.mjs'), 'sync', '--auto'],
+      { detached: true, stdio: 'ignore', windowsHide: true, cwd: HOME });
+    child.unref();
+  } catch { /* never block the session */ }
+}
+
 const fmtMsg = (m) => `- #${m.id} from ${m.sender}${m.kind !== 'info' ? ` [${m.kind}]` : ''}: ${m.text.length > 400 ? `${m.text.slice(0, 400)}…` : m.text}`;
 
 async function main() {
@@ -106,6 +120,7 @@ async function main() {
 
   if (event === 'SessionStart') {
     spool([{ type: 'session_start', session: inp.session_id, name: inp.source || 'startup' }]);
+    startMemorySync();
     const b = await api('POST', '/api/hive/hello', { mode: id.mode }, { ...opts, timeout: 2500 }).catch(() => null);
     await flush(id, { timeout: 1500 }).catch(() => {});
     if (!b) return;

@@ -1,8 +1,8 @@
 ---
 name: hive-setup
-description: Connects this machine to a memory-hub hive and optionally starts it as a remote worker — sets the hub URL and token, checks the connection, installs the user-scope rule that makes every session use the hive for task / project knowledge, tunes options (knowledge recall at prompt, wake on request, telemetry off), and runs the worker loop that claims runnable hive tasks of a repo and executes them headless with Claude Code. Use when the user says "connect to the hive", "join hive", "hive setup", "hive token", "make this machine a worker", "remote worker", or when hive tools report the hub unreachable / 401.
+description: Connects this machine to a memory-hub hive and optionally starts it as a remote worker — sets the hub URL and token, checks the connection, installs the user-scope rule that makes every session use the hive for task / project knowledge, tunes options (knowledge recall at prompt, wake on request, telemetry off, memory sync of this machine's memories to the hive), and runs the worker loop that claims runnable hive tasks of a repo and executes them headless with Claude Code. Use when the user says "connect to the hive", "join hive", "hive setup", "hive token", "make this machine a worker", "remote worker", "sync memory to the hive", "memory sync", or when hive tools report the hub unreachable / 401.
 user-invocable: true
-argument-hint: "[doctor | connect <url> | guide | worker <repo dir>]"
+argument-hint: "[doctor | connect <url> | guide | sync on|all|off | worker <repo dir>]"
 ---
 
 # Hive setup
@@ -56,8 +56,28 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/hive.mjs guide install     # show = status, r
 | `--recall on` | at each prompt, top hive knowledge for the prompt is injected (prompt text goes to the hub; off by default) |
 | `--wake off` | a direct `request` message no longer resumes the agent at stop |
 | `--off` / `--on` | pause / resume all hooks (telemetry and message delivery) |
+| `--sync off\|on\|all` | memory sync (next section) |
 
-## 5. Remote worker
+## 5. Memory sync
+
+Publishes this machine's memories to the hive as assets, so agents elsewhere (and a hub that cannot read this disk)
+find them with `hive_query`. One-way, incremental (only changed memories), off by default.
+
+| Mode | Sends |
+|---|---|
+| `off` | nothing |
+| `on` | Claude Code auto memory (not `user` type), daily-assistant approved knowledge, project `CLAUDE.md` / `AGENTS.md` sections, artifact-layout settings |
+| `all` | `on` + personal: `user` memories, `~/.claude/CLAUDE.md` / `RTK.md`, daily-assistant profile |
+
+- Set it: plugin option `memory_sync` (wins when set) or `hive.mjs config --sync on|all`. `all` sends personal data
+  to every agent with the token: confirm with the user first.
+- Runs detached at session start when the last run is older than the interval (`--sync-interval <min>`, default 30).
+- Narrow it: `--sync-sources claude-memory,daily-assistant` · `--sync-exclude "^hanbai-,secret"` (regexes on asset names).
+- By hand: `hive.mjs sync --dry-run` (what would go) · `hive.mjs sync` · `--force` re-sends everything.
+- The hub refuses content that looks like a secret; `doctor` shows the mode, last run and failures. A memory deleted
+  locally stays in the hive at its last version.
+
+## 6. Remote worker
 
 A worker claims `runnable` tasks of its project (or tasks without a project) and runs each one headless:
 

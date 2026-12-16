@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { config, rememberConfig, identity, api, remoteTool, remoteJson, readJson, writeJson, STATE, HOME, expandHome, VERSION } from './client.mjs';
 
-rememberConfig({ url: process.env.HIVE_URL, token: process.env.HIVE_TOKEN });
+rememberConfig({ url: process.env.HIVE_URL, token: process.env.HIVE_TOKEN, memorySync: process.env.HIVE_MEMORY_SYNC?.toLowerCase() });
 const cfg = config();
 const me = identity(process.env.HIVE_CWD || process.cwd());
 const INSTALLED = path.join(STATE, 'installed.json');

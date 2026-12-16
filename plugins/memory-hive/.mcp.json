@@ -6,6 +6,7 @@
       "env": {
         "HIVE_URL": "${user_config.hive_url}",
         "HIVE_TOKEN": "${user_config.hive_token}",
+        "HIVE_MEMORY_SYNC": "${user_config.memory_sync}",
         "AI_AGENT": "",
         "CLAUDECODE": ""
       }

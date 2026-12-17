@@ -4,7 +4,9 @@
 //   subagent type, command head; with activity_log detail / full also what the call touched (activity.mjs,
 //   redacted before it is spooled). The spool is sent in batches.
 // - SessionStart: say hello to the hive, inject unread messages / assigned tasks (only when there are some);
-//   start a detached memory sync when it is on and due (sync.mjs).
+//   start a detached memory sync when it is on and due (sync.mjs); hand this session's project to the sessions its
+//   shell starts (HIVE_PARENT_PROJECT through CLAUDE_ENV_FILE), so a headless `claude -p` run from a scratch
+//   folder counts for the project that started it.
 // - UserPromptSubmit: deliver new messages; optional knowledge recall for the prompt (client.json "recall": true).
 // - Stop / SessionEnd: token usage from the transcript (new lines only), flush the spool; on Stop a direct
 //   "request" message wakes the agent once (exit 2).
@@ -105,6 +107,13 @@ function startMemorySync() {
   } catch { /* never block the session */ }
 }
 
+/** Bash commands of this session get HIVE_PARENT_PROJECT; Claude Code sources the file before each command. */
+export function shareProject(id, file = process.env.CLAUDE_ENV_FILE) {
+  const name = String(id.project || '').replace(/[^\w.@-]/g, '');
+  if (!file || !name) return false;
+  try { fs.appendFileSync(file, `export HIVE_PARENT_PROJECT='${name}'\n`); return true; } catch { return false; }
+}
+
 const fmtMsg = (m) => `- #${m.id} from ${m.sender}${m.kind !== 'info' ? ` [${m.kind}]` : ''}: ${m.text.length > 400 ? `${m.text.slice(0, 400)}…` : m.text}`;
 
 async function main() {
@@ -124,6 +133,7 @@ async function main() {
   }
 
   if (event === 'SessionStart') {
+    shareProject(id);
     const data = sessionData(inp, level, ctx);
     spool([{ type: 'session_start', session: inp.session_id, name: inp.source || 'startup', ...(data ? { data } : {}) }]);
     startMemorySync();

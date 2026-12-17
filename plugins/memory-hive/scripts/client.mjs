@@ -38,29 +38,80 @@ export function rememberConfig(patch) {
   return next;
 }
 
-function projectOf(cwd) {
-  const cache = readJson(path.join(STATE, 'projects.json'), {});
-  const key = cwd.toLowerCase();
-  if (cache[key]) return cache[key];
-  let name = path.basename(cwd) || 'home';
+// ---------- which project an agent works on ----------
+// Sources, first hit wins (the hub reads the source from header x-hive-project-source):
+//   env      HIVE_PROJECT
+//   git      the repo the folder is in: name of remote "origin", else the repo folder's name ("git-root")
+//   parent   HIVE_PARENT_PROJECT: the project of the Claude Code session whose shell started this one
+//            (a headless `claude -p` or a worker run from a scratch folder); written by our SessionStart hook
+//   ''       unclassified: the home folder, a temp / scratch folder, a folder holding several repos — sessions there
+//            belong to no one project, the hub groups them as "unclassified" instead of one project per folder
+//   folder   the folder's name (a plain folder that is not a repo)
+const lower = (p) => path.resolve(p).toLowerCase();
+const under = (d, root) => d === root || d.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+const cleanName = (v) => String(v || '').trim().replace(/[^\w.@-]/g, '').slice(0, 80);
+
+function gitProject(dir) {
+  const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  let top = '';
+  try { top = git('rev-parse', '--show-toplevel'); } catch { return null; } // not a repo (or no git)
+  if (!top) return null;
   try {
-    const remote = execFileSync('git', ['-C', cwd, 'config', '--get', 'remote.origin.url'], { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    if (remote) name = remote.replace(/\.git$/, '').split(/[/:]/).pop() || name;
-  } catch { /* not a repo */ }
-  cache[key] = name;
-  try { writeJson(path.join(STATE, 'projects.json'), cache); } catch { /* read-only home */ }
-  return name;
+    const remote = git('config', '--get', 'remote.origin.url');
+    const name = remote.replace(/\.git$/, '').split(/[/:\\]/).pop();
+    if (name) return { name, source: 'git' };
+  } catch { /* no remote */ }
+  return { name: path.basename(top), source: 'git-root' };
 }
 
-/** This agent: one id per machine + folder (all sessions in a folder share it); env HIVE_AGENT_ID overrides (workers). */
+/** Why a folder that is not a repo belongs to no single project ('' = it is a plain folder). */
+export function unclassifiedWhy(dir, { home = os.homedir(), tmp = [os.tmpdir(), process.env.TEMP, process.env.TMP, '/tmp', '/var/tmp', '/var/folders', '/private/var/folders'] } = {}) {
+  const d = lower(dir);
+  if (d === lower(home) || d === lower(HOME) || d === path.parse(d).root.toLowerCase()) return 'home';
+  if (tmp.filter(Boolean).some((t) => under(d, lower(t))) || /[\\/](scratchpad|scratch|tmp|temp)(?=[\\/]|$)/i.test(d)) return 'temp';
+  try {
+    const repos = fs.readdirSync(dir, { withFileTypes: true }).slice(0, 300)
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.') && fs.existsSync(path.join(dir, e.name, '.git'))).length;
+    if (repos) return 'repos';
+  } catch { /* unreadable */ }
+  return '';
+}
+
+/** { name, source } of the project a folder belongs to; name '' = unclassified. Git and folder answers are cached. */
+export function projectOf(dir, env = process.env) {
+  const forced = val(env.HIVE_PROJECT);
+  if (forced) return { name: forced, source: 'env' };
+  const file = path.join(STATE, 'project-cache.json');
+  const cache = readJson(file, {});
+  const key = lower(dir);
+  let hit = cache[key];
+  if (!hit || typeof hit !== 'object' || !(Date.now() - hit.at < 864e5)) { // a day: a folder may become a repo
+    hit = { ...(gitProject(dir) || { name: '', source: unclassifiedWhy(dir) || 'folder' }), at: Date.now() };
+    cache[key] = hit;
+    try { writeJson(file, cache); } catch { /* read-only home */ }
+  }
+  if (hit.source === 'git' || hit.source === 'git-root') return { name: hit.name, source: hit.source };
+  const parent = cleanName(val(env.HIVE_PARENT_PROJECT));
+  if (parent) return { name: parent, source: 'parent' };
+  if (hit.source === 'folder') return { name: path.basename(path.resolve(dir)) || 'home', source: 'folder' };
+  return { name: '', source: hit.source };
+}
+
+/**
+ * This agent: one id per machine + folder (all sessions in a folder share it); env HIVE_AGENT_ID overrides (workers).
+ * The folder is the session's project folder (CLAUDE_PROJECT_DIR, given to hooks), not the shell's current folder, so a
+ * `cd` during the session does not move the agent to another project.
+ */
 export function identity(cwd = process.cwd(), extra = {}) {
   const machine = os.hostname();
-  const project = process.env.HIVE_PROJECT || projectOf(cwd);
-  const short = crypto.createHash('sha1').update(cwd.toLowerCase()).digest('hex').slice(0, 4);
+  const root = path.resolve(val(process.env.CLAUDE_PROJECT_DIR) || cwd); // resolved: forward and back slashes give one id
+  const { name: project, source } = projectOf(root);
+  const label = project || path.basename(root) || 'home';
+  const short = crypto.createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 4);
   return {
-    agent: process.env.HIVE_AGENT_ID || `${machine}/${project}-${short}`,
-    name: process.env.HIVE_AGENT_NAME || `${project} @ ${machine}`,
-    machine, project, cwd, client: extra.client || 'claude-code', mode: process.env.HIVE_AGENT_MODE || extra.mode || 'interactive',
+    agent: process.env.HIVE_AGENT_ID || `${machine}/${label}-${short}`,
+    name: process.env.HIVE_AGENT_NAME || `${label} @ ${machine}`,
+    machine, project, projectSource: source, cwd: root, client: extra.client || 'claude-code', mode: process.env.HIVE_AGENT_MODE || extra.mode || 'interactive',
     session: extra.session || '', version: VERSION,
   };
 }
@@ -69,6 +120,7 @@ export function headers(id, token) {
   const h = { 'content-type': 'application/json' };
   if (token) h.authorization = `Bearer ${token}`;
   for (const k of ['agent', 'name', 'machine', 'project', 'cwd', 'client', 'mode', 'session', 'version']) if (id[k]) h[`x-hive-${k}`] = encodeURIComponent(id[k]);
+  if (id.projectSource) h['x-hive-project-source'] = id.projectSource;
   return h;
 }
 

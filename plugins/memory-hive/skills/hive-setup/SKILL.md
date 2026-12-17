@@ -113,6 +113,20 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/hive.mjs worker --cwd <repo dir> [--name <n>]
 - Results, tokens and failures go back to the task; the task creator gets a message. Stop with Ctrl+C.
 - Long-running: run it in a separate terminal or as a background task, not inside this session.
 
+## Which project an agent counts for
+
+Taken from the session's project folder (`CLAUDE_PROJECT_DIR`, not the current shell folder), first hit wins:
+
+| Source | When |
+|---|---|
+| `env` | `HIVE_PROJECT` is set (workers: `--project`) |
+| `git` / `git-root` | the folder is in a repo: name of remote `origin`, else the repo folder's name |
+| `parent` | not a repo, started from another Claude Code session's shell (`claude -p` in a scratch folder): that session's project, handed on as `HIVE_PARENT_PROJECT` by the SessionStart hook through `CLAUDE_ENV_FILE` (Bash tool only) |
+| unclassified | the home folder, a temp / scratch folder, a folder holding several repos: project empty, the hub groups these agents as "(chưa phân loại)" |
+| `folder` | any other folder: its name |
+
+Answers per folder are cached a day in `~/.memory-hive/project-cache.json`.
+
 ## Telemetry sent by the hooks
 
 Set the level with plugin option `activity_log` (wins when set), env `HIVE_ACTIVITY_LOG`, or

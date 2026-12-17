@@ -66,6 +66,7 @@ async function shareLocal(a) {
   const name = slug(a.name || path.basename(abs));
   const r = await remoteJson('hive_publish', {
     kind: a.kind, name, description: a.description, files, domain: a.domain, topic: a.topic, project: a.project ?? '', tags: a.tags, note: a.note,
+    ...(a.visibility ? { visibility: a.visibility } : {}),
   }, { id: me, cfg });
   const inst = readJson(INSTALLED, {});
   inst[`${a.kind}/${name}`] = { version: r.version, sha: sha(files), source: abs, at: new Date().toISOString(), origin: true };
@@ -140,6 +141,7 @@ const LOCAL = [
       description: { type: 'string', description: 'What it does and WHEN to use it — this is what other agents search' },
       domain: { type: 'string' }, topic: { type: 'string' }, project: { type: 'string', description: 'Project it belongs to; empty = general' },
       tags: { type: 'array', items: { type: 'string' } }, note: { type: 'string', description: 'What changed in this version' },
+      visibility: { type: 'string', enum: ['shared', 'machine', 'agent'], description: 'shared (default): every agent; machine: only agents on this machine (local paths, this machine\'s setup); agent: only this agent' },
     }, required: ['kind', 'path', 'description'], additionalProperties: false },
     run: shareLocal,
   },

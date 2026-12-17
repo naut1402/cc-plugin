@@ -78,6 +78,25 @@ find them with `hive_query`. One-way, incremental (only changed memories), off b
 - The hub refuses content that looks like a secret; `doctor` shows the mode, last run and failures. A memory deleted
   locally stays in the hive at its last version.
 
+### Scope: what other machines see
+
+| Scope | Who finds it | Asset name |
+|---|---|---|
+| `shared` | every agent | `<project>-<file>`, `claude-md-<project>-<section>`… |
+| `machine` | agents on this machine | `<name>--<machine>` |
+| `agent` | the agent of that project folder | `<name>--<project>-<hash>` |
+
+- Set it in a memory's frontmatter: `scope: machine` (or `metadata.scope`); in a CLAUDE.md / AGENTS.md section, a
+  line `<!-- hive: machine -->`. Aliases: `local` / `private` → machine.
+- Without it: `user`-type memories, text with an absolute user-home path (`C:\Users\…`, `/home/…`, `/Users/…`) or this
+  machine's name, and artifact-layout settings are `machine`; the rest `shared`. `scope: shared` on such a text is
+  kept shared and listed under `warnings`.
+- A memory that turns `machine` / `agent` retires the shared copy this machine published before (`retired`). Two
+  machines with different `shared` copies of one name: the second becomes `<name>--<machine>` (`forks`), nothing is
+  overwritten.
+- Needs hub 0.4.0 or later (checked on `/healthz`); an older hub gets only the shared ones, the rest wait (`kept`).
+- `sync --dry-run` lists each private one as `name [scope: why]`.
+
 ## 6. Remote worker
 
 A worker claims `runnable` tasks of its project (or tasks without a project) and runs each one headless:

@@ -88,10 +88,12 @@ find them with `hive_query`. One-way, incremental (only changed memories), off b
 
 - Set it in a memory's frontmatter: `scope: machine` (or `metadata.scope`); in a CLAUDE.md / AGENTS.md section, a
   line `<!-- hive: machine -->`. Aliases: `local` / `private` → machine.
-- Without it: `user`-type memories, text with an absolute user-home path (`C:\Users\…`, `/home/…`, `/Users/…`) or this
-  machine's name, and artifact-layout settings are `machine`; the rest `shared`. `scope: shared` on such a text is
-  kept shared and listed under `warnings`.
-- A memory that turns `machine` / `agent` retires the shared copy this machine published before (`retired`). Two
+- Without it: `user`-type memories, text that names this machine (its host name, "this machine", "máy này",
+  "このマシン") and artifact-layout settings are `machine`; the rest `shared`. A home path alone (`C:\Users\…`,
+  `/home/…`) keeps a memory shared (usually an example) and lists it under `notes`: add `scope: machine` when it is only
+  true here. `scope: shared` on a text that names this machine is kept shared and listed under `warnings`.
+- When a memory's scope changes, the copy this machine published under the old name is retired (`retired`): shared →
+  private needs hub 0.4.0, private → shared hub 0.4.1 (until then the old name is retried each run). Two
   machines with different `shared` copies of one name: the second becomes `<name>--<machine>` (`forks`), nothing is
   overwritten.
 - Needs hub 0.4.0 or later (checked on `/healthz`); an older hub gets only the shared ones, the rest wait (`kept`).

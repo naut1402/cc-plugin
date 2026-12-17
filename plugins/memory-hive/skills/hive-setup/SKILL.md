@@ -88,10 +88,12 @@ find them with `hive_query`. One-way, incremental (only changed memories), off b
 
 - Set it in a memory's frontmatter: `scope: machine` (or `metadata.scope`); in a CLAUDE.md / AGENTS.md section, a
   line `<!-- hive: machine -->`. Aliases: `local` / `private` → machine.
-- Without it: `user`-type memories, text with an absolute user-home path (`C:\Users\…`, `/home/…`, `/Users/…`) or this
-  machine's name, and artifact-layout settings are `machine`; the rest `shared`. `scope: shared` on such a text is
-  kept shared and listed under `warnings`.
-- A memory that turns `machine` / `agent` retires the shared copy this machine published before (`retired`). Two
+- Without it: `user`-type memories, text that names this machine (its host name, "this machine", "máy này",
+  "このマシン") and artifact-layout settings are `machine`; the rest `shared`. A home path alone (`C:\Users\…`,
+  `/home/…`) keeps a memory shared (usually an example) and lists it under `notes`: add `scope: machine` when it is only
+  true here. `scope: shared` on a text that names this machine is kept shared and listed under `warnings`.
+- When a memory's scope changes, the copy this machine published under the old name is retired (`retired`): shared →
+  private needs hub 0.4.0, private → shared hub 0.4.1 (until then the old name is retried each run). Two
   machines with different `shared` copies of one name: the second becomes `<name>--<machine>` (`forks`), nothing is
   overwritten.
 - Needs hub 0.4.0 or later (checked on `/healthz`); an older hub gets only the shared ones, the rest wait (`kept`).
@@ -110,6 +112,20 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/hive.mjs worker --cwd <repo dir> [--name <n>]
   Extra flags (allowed tools, permission mode) are the user's decision — put them in `--command` or `client.json` `worker.command`.
 - Results, tokens and failures go back to the task; the task creator gets a message. Stop with Ctrl+C.
 - Long-running: run it in a separate terminal or as a background task, not inside this session.
+
+## Which project an agent counts for
+
+Taken from the session's project folder (`CLAUDE_PROJECT_DIR`, not the current shell folder), first hit wins:
+
+| Source | When |
+|---|---|
+| `env` | `HIVE_PROJECT` is set (workers: `--project`) |
+| `git` / `git-root` | the folder is in a repo: name of remote `origin`, else the repo folder's name |
+| `parent` | not a repo, started from another Claude Code session's shell (`claude -p` in a scratch folder): that session's project, handed on as `HIVE_PARENT_PROJECT` by the SessionStart hook through `CLAUDE_ENV_FILE` (Bash tool only) |
+| unclassified | the home folder, a temp / scratch folder, a folder holding several repos: project empty, the hub groups these agents as "(chưa phân loại)" |
+| `folder` | any other folder: its name |
+
+Answers per folder are cached a day in `~/.memory-hive/project-cache.json`.
 
 ## Telemetry sent by the hooks
 

@@ -13,6 +13,7 @@ const HOME = path.join(FX, 'home');
 for (const d of ['home', 'plain', 'scratchpad/run1', 'ws/repo-a', 'ws/repo-b', 'named', 'bare']) fs.mkdirSync(path.join(FX, d), { recursive: true });
 process.env.HIVE_CLIENT_HOME = HOME;
 process.env.GIT_CEILING_DIRECTORIES = FX; // the fixture sits inside this repo: git must not find it
+delete process.env.HIVE_PROJECT; delete process.env.HIVE_PARENT_PROJECT; // a session running the tests hands its own project
 const git = (dir, ...a) => execFileSync('git', ['-C', path.join(FX, dir), ...a], { stdio: 'ignore' });
 git('named', 'init', '-q'); git('named', 'remote', 'add', 'origin', 'https://example.com/team/zeta-app.git');
 git('bare', 'init', '-q');

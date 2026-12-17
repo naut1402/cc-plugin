@@ -281,6 +281,18 @@ const atLeast = (v, min) => { const a = String(v || '0').split('.').map(Number);
 export const SCOPE_HUB = '0.4.0'; // first hub that keeps machine / agent assets from other machines
 export const RETIRE_HUB = '0.4.1'; // first hub that retires a private copy when the memory turns shared again
 
+// The hub refused one asset to this token (a project it may not write, a kind outside its kinds, another machine's
+// private asset): not an outage. Skip it, go on with the rest, retry once a day or when the memory changes (the
+// token's grants may change meanwhile). `lacks scope` = the token may not write at all: stop the run.
+export const DENIED = /may not write|is private to|belongs to machine/i;
+export const NO_WRITE = /lacks scope memory:write|\b(?:401|403)\b/i;
+const DENIED_RETRY_MS = 864e5;
+/** Is this memory due for sending: new / changed, or refused for this token more than a day ago? */
+export function due(prev, fp, now = Date.now()) {
+  if (!prev || prev.fp !== fp) return true;
+  return !!prev.denied && now - Date.parse(prev.at || 0) >= DENIED_RETRY_MS;
+}
+
 /** Is an automatic run due (mode on, interval elapsed, no other run going)? */
 export function syncDue(settings = syncSettings()) {
   if (settings.mode === 'off') return false;
@@ -300,10 +312,10 @@ export async function runSync({ dryRun = false, force = false, cfg = config(), l
   try {
     const { assets, skipped, warnings, notes } = collect(settings.mode === 'off' ? { ...settings, mode: 'on' } : settings);
     const st = readJson(STATE_FILE, { assets: {} }); st.assets ||= {};
-    const changed = assets.filter((a) => force || st.assets[a.name]?.fp !== fingerprint(a));
+    const changed = assets.filter((a) => force || due(st.assets[a.name], fingerprint(a)));
     const gone = Object.keys(st.assets).filter((n) => !assets.some((a) => a.name === n));
     const own = (a) => a.scope !== 'shared';
-    const res = { mode: settings.mode, total: assets.length, changed: changed.length, published: 0, unchanged: 0, refused: [], failed: [], gone, skipped: skipped.length,
+    const res = { mode: settings.mode, total: assets.length, changed: changed.length, published: 0, unchanged: 0, refused: [], denied: [], failed: [], gone, skipped: skipped.length,
       private: assets.filter(own).length, forks: [], retired: [], kept: [], warnings, notes };
     // the name this machine published the same memory under before its scope changed (shared <-> `--<machine>` /
     // `--<agent>`); the slug never holds '--', so a '--' suffix is always a scope suffix (the stem cut to fit 80 chars)
@@ -330,7 +342,8 @@ export async function runSync({ dryRun = false, force = false, cfg = config(), l
         if (r.retired) res.retired.push(r.retired);
       } catch (e) {
         if (/secret|sensitive|422/i.test(e.message)) { res.refused.push(`${a.name}: ${e.message.slice(0, 160)}`); st.assets[a.name] = { fp: fingerprint(a), refused: true, at: new Date().toISOString() }; }
-        else { res.failed.push(`${a.name}: ${e.message.slice(0, 160)}`); if (/ECONNREFUSED|fetch failed|timeout|401|403/i.test(e.message)) break; }
+        else if (DENIED.test(e.message) && !NO_WRITE.test(e.message)) { res.denied.push(`${a.name}: ${e.message.slice(0, 160)}`); st.assets[a.name] = { fp: fingerprint(a), denied: true, at: new Date().toISOString() }; }
+        else { res.failed.push(`${a.name}: ${e.message.slice(0, 160)}`); if (/ECONNREFUSED|fetch failed|timeout/i.test(e.message) || NO_WRITE.test(e.message)) break; }
       }
     }
     // gone locally: forget them here (the hive keeps the last version; retire it there if it is wrong)

@@ -17,6 +17,7 @@ Tools come from the plugin's `hive` MCP server (names start with `hive_`).
 | Need a team convention, project detail, "how do we do X here" | `hive_query` (plain words, name concrete things) → `hive_get <id>` for the full text |
 | Used or rejected the results | `hive_feedback query_id=… helpful=true/false used=[ids] note="what was missing"` — always, it tunes retrieval and lists gaps |
 | Learned a durable fact / rule others need | `hive_remember` (one fact; rule body: rule, **Why:**, **How to apply:**). Never secrets or personal data |
+| A fact true only on this machine (local paths, its own setup) | `hive_remember … visibility=machine` (only agents on this machine find it); `visibility=agent` = only you |
 | Nothing found and you had to work it out | answer the user, then `hive_remember` the answer so the next agent finds it |
 
 `hive_query` searches: Claude Code memories and CLAUDE.md sections the hub owner marked shareable, daily-assistant knowledge,

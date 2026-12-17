@@ -4,6 +4,10 @@
 //   mode "off" | "on" (shareable only) | "all" (also personal: user-type memories, ~/.claude/CLAUDE.md, daily-assistant profile)
 // Sources: Claude Code auto memory, daily-assistant approved entries, CLAUDE.md / AGENTS.md sections, artifact-layout settings.
 // Asset names match what the memory-hub inventory push uses, so a later run updates the same assets.
+// Scope (who in the hive finds it): shared (every agent), machine (agents on this machine), agent (the agent of that
+// project folder). Frontmatter `scope:` (or `metadata.scope`) / a `<!-- hive: machine -->` line in a CLAUDE.md section
+// sets it; otherwise user-type memories and text with a local path or this machine's name are `machine`, the rest
+// `shared`. Machine / agent memories go to `<name>--<machine | folder agent>` (hub >= 0.4.0 hides them from the others).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,6 +30,25 @@ const rel = (p) => path.relative(HOME, p).split(path.sep).join('/');
 const slug = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd')
   .toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[-._]+|[-._]+$/g, '').replace(/-{2,}/g, '-');
 const cap = (s, n = 80) => s.slice(0, n).replace(/[-._]+$/, '');
+
+// ---------- scope ----------
+export const SCOPES = ['shared', 'machine', 'agent'];
+const SCOPE_ALIAS = { local: 'machine', private: 'machine', host: 'machine', personal: 'machine', public: 'shared', team: 'shared' };
+export const normScope = (v) => { const s = String(v ?? '').trim().toLowerCase(); return SCOPES.includes(s) ? s : SCOPE_ALIAS[s] || null; };
+const HOST = os.hostname();
+const machineSlug = (m) => String(m || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'machine';
+// only true on this machine: an absolute user-home path (Windows, macOS, Linux), a WSL share, this machine's name
+const LOCAL_RE = [/\b[A-Za-z]:[\\/]+(?:Users|Documents and Settings)[\\/]+[^\\/\s"'`]+/i, /\\\\wsl(?:\.localhost|\$)/i,
+  /(?:^|[\s"'`(=])\/home\/[a-z_][\w.-]*\//m, /(?:^|[\s"'`(=])\/Users\/[^/\s"'`]+\//m];
+const HOST_RE = HOST.length >= 3 ? new RegExp(`(?<![\\w-])${HOST.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i') : null;
+/** Why a text looks machine-specific ('local path C:\\Users\\me', 'machine name BOX'), or null. */
+export function localHint(text) {
+  const s = String(text || '');
+  for (const re of LOCAL_RE) { const m = s.match(re); if (m) return `local path ${m[0].trim().replace(/^[\s"'`(=]+/, '').slice(0, 40)}`; }
+  if (HOST_RE?.test(s)) return `machine name ${HOST}`;
+  return null;
+}
+const sectionScope = (body) => normScope(String(body).match(/<!--\s*hive:\s*([a-z]+)\s*-->/i)?.[1]);
 
 /** Sync settings: plugin option memory_sync (env) → client.json memorySync / sync.* → off. */
 export function syncSettings(cfg = config()) {
@@ -112,15 +135,23 @@ function parseFrontmatter(text) {
 export function collect(settings = syncSettings()) {
   const personal = settings.mode === 'all';
   const want = new Set(settings.sources);
-  const assets = new Map(); const skipped = [];
-  const add = (name, p) => {
-    let n = cap(slug(name)); let k = 2;
+  const assets = new Map(); const skipped = []; const warnings = [];
+  // scope: explicit (frontmatter / marker / source rule) or found in the text; agent needs the folder's agent id
+  const add = (name, p, { scope: explicit = null, why = '', agent = '' } = {}) => {
+    const hint = localHint(p.files.map((f) => f.content).join('\n'));
+    let scope = explicit || (hint ? 'machine' : 'shared');
+    if (scope === 'agent' && !agent) scope = 'machine';
+    if (explicit === 'shared' && hint) warnings.push(`${cap(slug(name))}: scope shared but it has a ${hint}`);
+    const base = cap(slug(name));
+    const suffix = scope === 'machine' ? `--${machineSlug(HOST)}` : scope === 'agent' ? `--${slug(agent.split('/').slice(1).join('/')).slice(0, 30)}` : '';
+    const stem = suffix ? `${cap(base, 80 - suffix.length)}${suffix}` : base;
+    let n = stem; let k = 2;
     while (assets.has(n)) {
       if (assets.get(n).files[0].content === p.files[0].content) return; // same file in two folders of one project
-      n = `${cap(slug(name), 76)}-${k++}`;
+      n = `${cap(stem, 76)}-${k++}`;
     }
-    if (settings.exclude.some((re) => re.test(n))) return skipped.push({ name: n, why: 'excluded' });
-    assets.set(n, { name: n, ...p });
+    if (settings.exclude.some((re) => re.test(n) || re.test(base))) return skipped.push({ name: n, why: 'excluded' });
+    assets.set(n, { name: n, ...p, scope, scopeWhy: explicit ? why : hint || '', ...(scope === 'agent' ? { owner: agent } : {}), ...(suffix ? { replaces: base } : {}) });
   };
   const tags = (...t) => [...new Set(t.flat().filter(Boolean).map(String))];
 
@@ -143,11 +174,14 @@ export function collect(settings = syncSettings()) {
         const type = fm.metadata?.type || fm.type || 'unknown';
         const base = f.replace(/\.md$/, '');
         if (type === 'user' && !personal) { skipped.push({ name: `${project.name}-${base}`, why: 'personal' }); continue; }
+        const raw = fm.scope ?? fm.metadata?.scope;
+        const set = normScope(raw);
+        if (raw != null && !set) warnings.push(`${project.name}-${base}: scope "${raw}" unknown (shared | machine | agent)`);
         add(`${project.name}-${base}`, {
           kind: type === 'feedback' ? 'rule' : 'memory', description: fm.description || fm.name || base,
           domain: project.name, topic: type, project: project.name, tags: tags('claude-memory', type),
           files: [{ path: f, content }],
-        });
+        }, { scope: set || (type === 'user' ? 'machine' : null), why: set ? 'frontmatter scope' : 'user-type memory', agent: project.cwd ? identity(project.cwd).agent : '' });
       }
     }
   }
@@ -191,10 +225,11 @@ export function collect(settings = syncSettings()) {
       for (const part of parts) {
         const title = part.split('\n')[0].replace(/^# /, '').trim();
         const body = part.split('\n').slice(1).join('\n').trim();
+        const marked = sectionScope(body);
         add(`claude-md-${project || 'user'}-${slug(title).slice(0, 50)}`, {
           kind: 'rule', description: `${path.basename(p)} — ${title}`, domain: 'instructions', topic: scope, project: project || '',
           tags: tags('instructions', 'instruction'), files: [{ path: `${slug(title) || 'section'}.md`, content: `# ${title}\n\n${body}` }],
-        });
+        }, { scope: marked === 'agent' ? 'machine' : marked, why: 'hive marker' }); // a CLAUDE.md is per folder, not per agent
       }
     }
   }
@@ -211,13 +246,25 @@ export function collect(settings = syncSettings()) {
     if (rows.length) {
       add('artifact-layout-settings', { kind: 'memory', description: 'Artifact page layout settings (skill artifact-layout), every scope',
         domain: 'artifact-layout', topic: 'setting', project: '', tags: ['artifact-layout', 'setting'],
-        files: [{ path: 'settings.md', content: `# artifact-layout settings\n\n| scope | project | key | value |\n|---|---|---|---|\n${rows.join('\n')}\n` }] });
+        files: [{ path: 'settings.md', content: `# artifact-layout settings\n\n| scope | project | key | value |\n|---|---|---|---|\n${rows.join('\n')}\n` }] },
+      { scope: 'machine', why: 'settings of this machine\'s projects' });
     }
   }
-  return { assets: [...assets.values()], skipped };
+  return { assets: [...assets.values()], skipped, warnings };
 }
 
-const fingerprint = (a) => sha1(JSON.stringify([a.kind, a.description, a.domain, a.topic, a.project, a.tags, a.files]), 16);
+const fingerprint = (a) => sha1(JSON.stringify([a.kind, a.description, a.domain, a.topic, a.project, a.tags, a.files, a.scope, a.owner || '']), 16);
+/** What hive_publish takes (the hub's schema refuses nothing, so keep it to its fields). */
+const payload = (a, own) => ({
+  kind: a.kind, name: a.name, description: a.description, domain: a.domain, topic: a.topic, project: a.project, tags: a.tags, files: a.files,
+  note: 'memory sync', ...(own ? { visibility: a.scope, ...(a.owner ? { owner: a.owner } : {}), ...(a.replaces ? { replaces: a.replaces } : {}) } : {}),
+});
+/** Hub version from /healthz (no token needed); null when unknown. */
+async function hubVersion(cfg) {
+  try { const r = await fetch(`${cfg.url}/healthz`, { signal: AbortSignal.timeout(4000) }); return (await r.json()).version || null; } catch { return null; }
+}
+const atLeast = (v, min) => { const a = String(v || '0').split('.').map(Number); const b = min.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); } return true; };
+export const SCOPE_HUB = '0.4.0'; // first hub that keeps machine / agent assets from other machines
 
 /** Is an automatic run due (mode on, interval elapsed, no other run going)? */
 export function syncDue(settings = syncSettings()) {
@@ -236,18 +283,25 @@ export async function runSync({ dryRun = false, force = false, cfg = config(), l
     fs.mkdirSync(STATE, { recursive: true }); fs.writeFileSync(LOCK, String(process.pid));
   }
   try {
-    const { assets, skipped } = collect(settings.mode === 'off' ? { ...settings, mode: 'on' } : settings);
+    const { assets, skipped, warnings } = collect(settings.mode === 'off' ? { ...settings, mode: 'on' } : settings);
     const st = readJson(STATE_FILE, { assets: {} }); st.assets ||= {};
     const changed = assets.filter((a) => force || st.assets[a.name]?.fp !== fingerprint(a));
     const gone = Object.keys(st.assets).filter((n) => !assets.some((a) => a.name === n));
-    const res = { mode: settings.mode, total: assets.length, changed: changed.length, published: 0, unchanged: 0, refused: [], failed: [], gone, skipped: skipped.length };
-    if (dryRun) return { ...res, names: changed.map((a) => a.name), skippedList: skipped };
+    const own = (a) => a.scope !== 'shared';
+    const res = { mode: settings.mode, total: assets.length, changed: changed.length, published: 0, unchanged: 0, refused: [], failed: [], gone, skipped: skipped.length,
+      private: assets.filter(own).length, forks: [], retired: [], kept: [], warnings };
+    if (dryRun) return { ...res, names: changed.map((a) => (own(a) ? `${a.name} [${a.scope}: ${a.scopeWhy}]` : a.name)), skippedList: skipped };
+    // an older hub would take a machine / agent memory as shared knowledge: keep those local until it is updated
+    const scoped = atLeast(await hubVersion(cfg), SCOPE_HUB);
     const id = { ...identity(HOME), agent: `${os.hostname()}/memory-sync`, name: `memory sync @ ${os.hostname()}`, mode: 'sync', project: '' };
     for (const a of changed) {
+      if (own(a) && !scoped) { res.kept.push(a.name); continue; }
       try {
-        const r = await remoteJson('hive_publish', { ...a, note: 'memory sync' }, { id, cfg });
+        const r = await remoteJson('hive_publish', payload(a, own(a)), { id, cfg });
         st.assets[a.name] = { fp: fingerprint(a), version: r.version, at: new Date().toISOString() };
         if (r.created === false) res.unchanged++; else res.published++;
+        if (r.fork_of) res.forks.push(`${r.fork_of} → ${r.name} (owned by ${r.owner})`);
+        if (r.retired) res.retired.push(r.retired);
       } catch (e) {
         if (/secret|sensitive|422/i.test(e.message)) { res.refused.push(`${a.name}: ${e.message.slice(0, 160)}`); st.assets[a.name] = { fp: fingerprint(a), refused: true, at: new Date().toISOString() }; }
         else { res.failed.push(`${a.name}: ${e.message.slice(0, 160)}`); if (/ECONNREFUSED|fetch failed|timeout|401|403/i.test(e.message)) break; }
@@ -255,6 +309,7 @@ export async function runSync({ dryRun = false, force = false, cfg = config(), l
     }
     // gone locally: forget them here (the hive keeps the last version; retire it there if it is wrong)
     for (const n of gone) delete st.assets[n];
+    if (res.kept.length) res.note = `hub older than ${SCOPE_HUB}: ${res.kept.length} machine / agent memories kept on this machine`;
     if (!res.failed.length) st.last = new Date().toISOString();
     st.lastResult = { ...res, at: new Date().toISOString() };
     writeJson(STATE_FILE, st);

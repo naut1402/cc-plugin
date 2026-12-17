@@ -77,6 +77,9 @@ find them with `hive_query`. One-way, incremental (only changed memories), off b
 - By hand: `hive.mjs sync --dry-run` (what would go) · `hive.mjs sync` · `--force` re-sends everything.
 - The hub refuses content that looks like a secret; `doctor` shows the mode, last run and failures. A memory deleted
   locally stays in the hive at its last version.
+- A memory the token may not write (a project outside its projects, a kind outside its kinds) is listed under
+  `denied`, not as a failure: the rest go on, and it is retried once a day or when it changes. A token without
+  `memory:write` stops the run. General knowledge (no project) needs only `memory:write` on hub 0.5.0 or later.
 
 ### Scope: what other machines see
 

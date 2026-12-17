@@ -36,7 +36,7 @@ async function doctor() {
   const lvl = activityLevel(cfg); const fromEnv = activityLevel({}) !== 'basic';
   console.log(`activity   ${lvl}${fromEnv ? ' (plugin option / env)' : ''}${lvl === 'basic' ? ' — names only (hive.mjs config --activity-log detail|full)' : lvl === 'detail' ? ' — + paths, commands, URLs, args, errors (redacted)' : ' — + tool input and prompt text (redacted)'}`);
   const y = syncStatus();
-  console.log(`mem sync   ${y.mode}${y.mode === 'off' ? ' (hive.mjs config --sync on|all)' : ` · every ${y.intervalMin} min · ${y.tracked} tracked · last ${y.last || 'never'}`}${y.lastResult?.failed?.length ? ` · ${y.lastResult.failed.length} failed last run` : ''}`);
+  console.log(`mem sync   ${y.mode}${y.mode === 'off' ? ' (hive.mjs config --sync on|all)' : ` · every ${y.intervalMin} min · ${y.tracked} tracked · last ${y.last || 'never'}`}${y.lastResult?.failed?.length ? ` · ${y.lastResult.failed.length} failed last run` : ''}${y.lastResult?.denied?.length ? ` · ${y.lastResult.denied.length} not allowed for this token (retried daily)` : ''}`);
   const g = guideStatus();
   console.log(`guide      ${!g.exists ? 'not installed (hive.mjs guide install)' : !g.ours ? `${g.file} exists, not ours` : g.upToDate ? `installed v${g.installed} · ${g.file}` : `v${g.installed} installed, v${g.current} available (hive.mjs guide install)`}`);
   try {

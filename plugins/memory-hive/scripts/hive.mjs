@@ -4,6 +4,7 @@
 //   node hive.mjs config --url <url> [--token <t>] [--recall on|off] [--wake on|off] [--off|--on]
 //                        [--sync off|on|all] [--sync-interval <min>] [--sync-sources a,b] [--sync-exclude <regex,…>]
 //                        [--activity-log basic|detail|full]   how much of each action the hooks send (redacted)
+//                        [--task-nudge on|off]                reminder to start a task for real work (on by default)
 //   node hive.mjs flush                          send spooled telemetry now
 //   node hive.mjs sync [--dry-run] [--force] [--auto]   publish this machine's memories to the hive (only what changed);
 //                                                a memory deleted here is marked stale in the hive (hub >= 0.9.0)
@@ -11,6 +12,8 @@
 //   node hive.mjs guide [show|install|remove] [--force]   user-scope rule: use the hive for task / project knowledge
 //   node hive.mjs worker [--name n] [--cwd dir] [--command "claude -p --output-format json"] [--once] [--dry-run]
 //                                                join as a remote worker: claim runnable tasks of this project and run them headless
+//   node hive.mjs task start "<title>" [--id=<ID>] [--todo "<item>"]... | task end <H-n|n|ID> [--result "<text>"]
+//                                                one command: estimate + hive task + todos, then actual vs estimate (task-start.mjs)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -72,6 +75,7 @@ function setConfig() {
     cur.activityLog = lvl;
   }
   if (args['sync-exclude'] !== undefined) (cur.sync ||= {}).exclude = String(args['sync-exclude']).split(',').map((x) => x.trim()).filter(Boolean);
+  if (args['task-nudge'] !== undefined) (cur.taskNudge ||= {}).mode = onOff(args['task-nudge']) ? 'on' : 'off';
   if (args.off) cur.disabled = true;
   if (args.on) delete cur.disabled;
   writeJson(path.join(STATE, 'client.json'), cur);
@@ -194,6 +198,13 @@ try {
   else if (cmd === 'config') setConfig();
   else if (cmd === 'flush') { const id = identity(process.cwd()); console.log(`sent ${await flush(id)} event(s)`); }
   else if (cmd === 'worker') await worker();
+  else if (cmd === 'task') {
+    // raw argv: task-start repeats flags (--todo), which the parser above would collapse
+    const [verb, ...rest] = process.argv.slice(process.argv.indexOf('task') + 1);
+    if (verb !== 'start' && verb !== 'end') throw new Error('task start "<title>" … | task end <H-n|n|ID> …');
+    const { taskCli } = await import('./task-start.mjs');
+    process.exitCode = await taskCli(verb === 'end' ? [verb, ...rest] : rest);
+  }
   else if (cmd === 'sync') {
     // --auto (started by the SessionStart hook): only when on and due, no output
     if (!args.auto || (!config().disabled && syncDue())) {

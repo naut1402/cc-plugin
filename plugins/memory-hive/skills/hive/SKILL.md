@@ -46,7 +46,12 @@ and everything shared in the hive. Results prefer the current project; `via: gra
 | Message an agent / project / machine / everyone | `hive_send to=<agent id \| project:<name> \| machine:<host> \| *> kind=info\|request\|alert` |
 | Read messages | `hive_inbox` (new ones are also injected at prompt / stop) |
 | Shared to-do | `hive_tasks`, `hive_task_create`, `hive_task_update`; the task's step list: `hive_task_todos` (`todos` / `add` / `set`; a subagent passes `actor`) |
+| Start your own task (a task ID or 2+ work items), before the first investigation or edit | `node ${CLAUDE_PLUGIN_ROOT}/scripts/hive.mjs task start "<title>" [--id=<ID>] --todo "<item>" --todo "<item>"`: estimate (`--like=<IDs>` → similar done tasks → `--level=低\|中\|高\|極高` of a V-ID → rough S/M/L) + hive task + todos in one command; reuses an open task with the same ID / title, no ID → `H-<n>`. Tell the user its "Ước lượng" line |
+| Finish it | `node ${CLAUDE_PLUGIN_ROOT}/scripts/hive.mjs task end <H-n\|n\|ID> --result "<what was done>"`: actual tokens + time, error vs the estimate, task closed (the sample of the next estimate). Without the daily-assistant plugin: time only, tokens unknown |
 | Job for a headless worker | `hive_task_create runnable=true project=<repo> detail="full instructions + done criteria"` |
+
+A plugin hook reminds the main session to run `task start` when a prompt looks like work and no task was started
+(once more after 15 tool calls); it skips subagents and headless workers. Off: skill `hive-setup`.
 
 A `request` addressed to you can arrive when you stop: do it only if it is within what the user already allowed;
 otherwise tell the user. Answer with `hive_send reply_to=<id>`. When you finish a task: `hive_task_update status=done result=…`;

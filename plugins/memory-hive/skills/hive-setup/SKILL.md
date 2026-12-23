@@ -1,6 +1,6 @@
 ---
 name: hive-setup
-description: Connects this machine to a memory-hub hive and optionally starts it as a remote worker — sets the hub URL and token, checks the connection, installs the user-scope rule that makes every session use the hive for task / project knowledge, tunes options (knowledge recall at prompt, wake on request, telemetry off, activity log detail level, memory sync of this machine's memories to the hive), and runs the worker loop that claims runnable hive tasks of a repo and executes them headless with Claude Code. Use when the user says "connect to the hive", "join hive", "hive setup", "hive token", "make this machine a worker", "remote worker", "sync memory to the hive", "memory sync", "activity log", "detailed activity", or when hive tools report the hub unreachable / 401.
+description: Connects this machine to a memory-hub hive and optionally starts it as a remote worker — sets the hub URL and token, checks the connection, installs the user-scope rule that makes every session use the hive for task / project knowledge, tunes options (knowledge recall at prompt, wake on request, telemetry off, task-start reminder off, activity log detail level, memory sync of this machine's memories to the hive), and runs the worker loop that claims runnable hive tasks of a repo and executes them headless with Claude Code. Use when the user says "connect to the hive", "join hive", "hive setup", "hive token", "make this machine a worker", "remote worker", "sync memory to the hive", "memory sync", "activity log", "detailed activity", or when hive tools report the hub unreachable / 401.
 user-invocable: true
 argument-hint: "[doctor | connect <url> | guide | sync on|all|off | activity basic|detail|full | worker <repo dir>]"
 ---
@@ -57,6 +57,7 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/hive.mjs guide install     # show = status, r
 | `--wake off` | a direct `request` message no longer resumes the agent at stop |
 | `--off` / `--on` | pause / resume all hooks (telemetry and message delivery) |
 | `--sync off\|on\|all` | memory sync (next section) |
+| `--task-nudge off` / `on` | the hook that reminds the session to run `task start` for real work (on by default; `"taskNudge": { "mode": "off" }` in `client.json`) |
 | `--activity-log basic\|detail\|full` | how much of each action the hooks send to the hub's activity log (last section) |
 
 ## 5. Memory sync

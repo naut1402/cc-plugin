@@ -66,10 +66,12 @@ async function shareLocal(a) {
   const name = slug(a.name || path.basename(abs));
   const r = await remoteJson('hive_publish', {
     kind: a.kind, name, description: a.description, files, domain: a.domain, topic: a.topic, project: a.project ?? '', tags: a.tags, note: a.note,
-    ...(a.visibility ? { visibility: a.visibility } : {}),
+    ...(a.visibility ? { visibility: a.visibility } : {}), ...(a.follow != null ? { follow: !!a.follow } : {}),
   }, { id: me, cfg });
   const inst = readJson(INSTALLED, {});
-  inst[`${a.kind}/${name}`] = { version: r.version, sha: sha(files), source: abs, at: new Date().toISOString(), origin: true };
+  const prev = inst[`${a.kind}/${name}`] || {};
+  inst[`${a.kind}/${name}`] = { version: r.version, sha: sha(files), source: abs, files: files.map((f) => ({ path: f.path })), at: new Date().toISOString(), origin: true,
+    follow: a.follow != null ? !!a.follow : !!(r.follow ?? prev.follow) };
   writeJson(INSTALLED, inst);
   return { ...r, skipped, hint: `Others install it with hive_install kind=${a.kind} name=${name}` };
 }
@@ -108,7 +110,7 @@ async function install(a) {
     fs.writeFileSync(target, f.content);
     written.push(target);
   }
-  inst[key] = { version: asset.version, sha: asset.sha, dir, at: new Date().toISOString() };
+  inst[key] = { ...(prev || {}), version: asset.version, sha: asset.sha, dir, files: asset.files.map((f) => ({ path: f.path })), at: new Date().toISOString(), ...(asset.follow ? { follow: true } : {}) };
   writeJson(INSTALLED, inst);
   await api('POST', '/api/hive/installs', { kind: a.kind, name: asset.name, version: asset.version }, { id: me, cfg }).catch(() => {});
   const where = { skill: 'available as a skill in new sessions', agent: 'available as a subagent in new sessions', rule: 'loaded by Claude Code from ~/.claude/rules in new sessions' }[a.kind] || '';
@@ -142,6 +144,7 @@ const LOCAL = [
       domain: { type: 'string' }, topic: { type: 'string' }, project: { type: 'string', description: 'Project it belongs to; empty = general' },
       tags: { type: 'array', items: { type: 'string' } }, note: { type: 'string', description: 'What changed in this version' },
       visibility: { type: 'string', enum: ['shared', 'machine', 'agent'], description: 'shared (default): every agent; machine: only agents on this machine (local paths, this machine\'s setup); agent: only this agent' },
+      follow: { type: 'boolean', description: 'A rule / skill every agent acts on (e.g. how to estimate a task): every machine installs it and keeps it in sync both ways (plugin >= 0.6.0, hub >= 0.9.0)' },
     }, required: ['kind', 'path', 'description'], additionalProperties: false },
     run: shareLocal,
   },

@@ -76,7 +76,15 @@ find them with `hive_query`. One-way, incremental (only changed memories), off b
 - Narrow it: `--sync-sources claude-memory,daily-assistant` · `--sync-exclude "^hanbai-,secret"` (regexes on asset names).
 - By hand: `hive.mjs sync --dry-run` (what would go) · `hive.mjs sync` · `--force` re-sends everything.
 - The hub refuses content that looks like a secret; `doctor` shows the mode, last run and failures. A memory deleted
-  locally stays in the hive at its last version.
+  locally (or moved to an archive / into a skill) is marked **stale** in the hive (hub 0.9.0+): agents stop finding it,
+  sync never brings it back, the hub deletes it after a week nobody opens it; restore it on the dashboard (Chia sẻ → Stale).
+
+### Follow sync (on by default)
+
+Rules / skills the hive marks `follow` are installed on this machine and kept in sync both ways at session start
+(`hive.mjs follow`, every 30 min at most): hive newer → taken; changed here → published (refused if someone published
+meanwhile); both → a conflict reported at session start. Turn off: `"follow": { "mode": "off" }` in
+`~/.memory-hive/client.json`; `hive.mjs follow --dry-run` shows what it would do.
 - A memory the token may not write (a project outside its projects, a kind outside its kinds) is listed under
   `denied`, not as a failure: the rest go on, and it is retried once a day or when it changes. A token without
   `memory:write` stops the run. General knowledge (no project) needs only `memory:write` on hub 0.5.0 or later.

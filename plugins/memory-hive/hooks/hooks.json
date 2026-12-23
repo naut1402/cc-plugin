@@ -1,14 +1,16 @@
 {
-  "description": "memory-hive: telemetry to the hub (tool / skill / MCP / subagent / command counts, token usage; optional redacted activity log, option activity_log) and delivery of hive messages and tasks",
+  "description": "memory-hive: telemetry to the hub (tool / skill / MCP / subagent / command counts, token usage; optional redacted activity log, option activity_log) and delivery of hive messages and tasks; a reminder to start a task (task-start) for real work (task-nudge.mjs, shell form: PROTO_REPORTER=text keeps a proto node shim from printing on stdout)",
   "hooks": {
     "SessionStart": [
       { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hive-hook.mjs", "SessionStart"], "timeout": 10 } ] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hive-hook.mjs", "UserPromptSubmit"], "timeout": 5 } ] }
+      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hive-hook.mjs", "UserPromptSubmit"], "timeout": 5 } ] },
+      { "hooks": [ { "type": "command", "command": "PROTO_REPORTER=text node \"${CLAUDE_PLUGIN_ROOT}/scripts/task-nudge.mjs\" prompt", "shell": "bash", "timeout": 5 } ] }
     ],
     "PostToolUse": [
-      { "matcher": "*", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hive-hook.mjs", "PostToolUse"], "timeout": 5 } ] }
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hive-hook.mjs", "PostToolUse"], "timeout": 5 } ] },
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "PROTO_REPORTER=text node \"${CLAUDE_PLUGIN_ROOT}/scripts/task-nudge.mjs\" post", "shell": "bash", "timeout": 5 } ] }
     ],
     "PostToolUseFailure": [
       { "matcher": "*", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hive-hook.mjs", "PostToolUseFailure"], "timeout": 5 } ] }

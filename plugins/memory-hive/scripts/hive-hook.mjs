@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { config, identity, api, spool, spoolInfo, flush, readJson, writeJson, STATE, HOME } from './client.mjs';
 import { syncDue } from './sync.mjs';
+import { followDue, followNotice } from './follow.mjs';
 import { activityLevel, toolData, promptData, sessionData, clip } from './activity.mjs';
 
 const event = process.argv[2] || '';
@@ -107,6 +108,16 @@ function startMemorySync() {
   } catch { /* never block the session */ }
 }
 
+/** Follow sync (rules / skills the hive marks follow) runs detached too, every follow.intervalMin minutes. */
+function startFollowSync() {
+  try {
+    if (!followDue()) return;
+    const child = spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'hive.mjs'), 'follow', '--auto'],
+      { detached: true, stdio: 'ignore', windowsHide: true, cwd: HOME });
+    child.unref();
+  } catch { /* never block the session */ }
+}
+
 /** Bash commands of this session get HIVE_PARENT_PROJECT; Claude Code sources the file before each command. */
 export function shareProject(id, file = process.env.CLAUDE_ENV_FILE) {
   const name = String(id.project || '').replace(/[^\w.@-]/g, '');
@@ -137,10 +148,12 @@ async function main() {
     const data = sessionData(inp, level, ctx);
     spool([{ type: 'session_start', session: inp.session_id, name: inp.source || 'startup', ...(data ? { data } : {}) }]);
     startMemorySync();
+    startFollowSync();
     const b = await api('POST', '/api/hive/hello', { mode: id.mode }, { ...opts, timeout: 2500 }).catch(() => null);
     await flush(id, { timeout: 1500 }).catch(() => {});
-    if (!b) return;
-    const lines = [];
+    const conflict = followNotice();
+    if (!b) { if (conflict) context('SessionStart', conflict); return; }
+    const lines = conflict ? [conflict] : [];
     if (b.unread?.length) lines.push(`Hive messages for you (read them with hive_inbox, answer with hive_send reply_to):`, ...b.unread.slice(0, 5).map(fmtMsg));
     if (b.tasks?.length) lines.push(`Hive tasks for you / this project: ${b.tasks.map((t) => `#${t.id} ${t.title} (${t.status})`).join('; ')} — hive_tasks for details.`);
     if (lines.length) context('SessionStart', lines.join('\n'));

@@ -5,7 +5,9 @@
 //                        [--sync off|on|all] [--sync-interval <min>] [--sync-sources a,b] [--sync-exclude <regex,…>]
 //                        [--activity-log basic|detail|full]   how much of each action the hooks send (redacted)
 //   node hive.mjs flush                          send spooled telemetry now
-//   node hive.mjs sync [--dry-run] [--force] [--auto]   publish this machine's memories to the hive (only what changed)
+//   node hive.mjs sync [--dry-run] [--force] [--auto]   publish this machine's memories to the hive (only what changed);
+//                                                a memory deleted here is marked stale in the hive (hub >= 0.9.0)
+//   node hive.mjs follow [--dry-run] [--auto]    keep the hive's followed rules / skills in sync both ways (follow.mjs)
 //   node hive.mjs guide [show|install|remove] [--force]   user-scope rule: use the hive for task / project knowledge
 //   node hive.mjs worker [--name n] [--cwd dir] [--command "claude -p --output-format json"] [--once] [--dry-run]
 //                                                join as a remote worker: claim runnable tasks of this project and run them headless
@@ -15,6 +17,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { config, identity, api, flush, spoolInfo, readJson, writeJson, STATE } from './client.mjs';
 import { guideStatus, installGuide, removeGuide } from './guide.mjs';
+import { runFollow, followDue } from './follow.mjs';
 import { runSync, syncStatus, syncDue, SYNC_MODES, SOURCES } from './sync.mjs';
 import { activityLevel, ACTIVITY_LEVELS } from './activity.mjs';
 
@@ -195,6 +198,13 @@ try {
     // --auto (started by the SessionStart hook): only when on and due, no output
     if (!args.auto || (!config().disabled && syncDue())) {
       const res = await runSync({ dryRun: !!args['dry-run'], force: !!args.force });
+      if (!args.auto) console.log(JSON.stringify(res, null, 2));
+    }
+  }
+  else if (cmd === 'follow') {
+    // --auto (started by the SessionStart hook): only when due, no output
+    if (!args.auto || followDue()) {
+      const res = await runFollow({ dryRun: !!args['dry-run'] });
       if (!args.auto) console.log(JSON.stringify(res, null, 2));
     }
   }

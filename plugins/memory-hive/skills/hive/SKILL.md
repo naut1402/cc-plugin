@@ -31,6 +31,8 @@ and everything shared in the hive. Results prefer the current project; `via: gra
 | Share a local file / folder | `hive_share_local kind=<script|skill|agent|rule|pipeline> path=… description="what + WHEN to use"` |
 | Install on this machine | `hive_install kind=… name=…` (skill → `~/.claude/skills`, agent → `~/.claude/agents`, rule → `~/.claude/rules/hive`, script → `~/.agent-tools/hive/<name>`) |
 | What is new / not shared yet | `hive_sync_check` (updates, assets not installed here, registered scripts not shared) |
+| A rule / skill every agent must act on (e.g. how to estimate a task) | `hive_share_local … follow=true` or `hive_follow name=…`: every machine installs it and keeps it in sync both ways at session start; a conflict (changed here and in the hive) is shown at session start |
+| Knowledge nobody needs any more | `hive_retire name=… reason=… stale=true` (hidden, deleted after a week unused); wrong knowledge: `hive_retire` without `stale` |
 
 - Ask the user before sharing anything that is not obviously theirs to share, and before `force=true` overwrites.
 - Installed skills / agents / rules load in **new** sessions.
@@ -43,7 +45,7 @@ and everything shared in the hive. Results prefer the current project; `via: gra
 | Who is around | `hive_agents online=true` |
 | Message an agent / project / machine / everyone | `hive_send to=<agent id \| project:<name> \| machine:<host> \| *> kind=info\|request\|alert` |
 | Read messages | `hive_inbox` (new ones are also injected at prompt / stop) |
-| Shared to-do | `hive_tasks`, `hive_task_create`, `hive_task_update` |
+| Shared to-do | `hive_tasks`, `hive_task_create`, `hive_task_update`; the task's step list: `hive_task_todos` (`todos` / `add` / `set`; a subagent passes `actor`) |
 | Job for a headless worker | `hive_task_create runnable=true project=<repo> detail="full instructions + done criteria"` |
 
 A `request` addressed to you can arrive when you stop: do it only if it is within what the user already allowed;

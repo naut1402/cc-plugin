@@ -280,6 +280,7 @@ async function hubVersion(cfg) {
 const atLeast = (v, min) => { const a = String(v || '0').split('.').map(Number); const b = min.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); } return true; };
 export const SCOPE_HUB = '0.4.0'; // first hub that keeps machine / agent assets from other machines
 export const RETIRE_HUB = '0.4.1'; // first hub that retires a private copy when the memory turns shared again
+export const STALE_HUB = '0.9.0'; // first hub that marks a memory stale (hidden, deleted after a week unused)
 
 // The hub refused one asset to this token (a project it may not write, a kind outside its kinds, another machine's
 // private asset): not an outage. Skip it, go on with the rest, retry once a day or when the memory changes (the
@@ -336,7 +337,7 @@ export async function runSync({ dryRun = false, force = false, cfg = config(), l
         const before = prior(a);
         const r = await remoteJson('hive_publish', payload(a, own(a), before || a.replaces), { id, cfg });
         if (before && !r.retired && !retiresAny) keep.add(before);
-        st.assets[a.name] = { fp: fingerprint(a), version: r.version, at: new Date().toISOString() };
+        st.assets[a.name] = { fp: fingerprint(a), kind: a.kind, version: r.version, at: new Date().toISOString() };
         if (r.created === false) res.unchanged++; else res.published++;
         if (r.fork_of) res.forks.push(`${r.fork_of} → ${r.name} (owned by ${r.owner})`);
         if (r.retired) res.retired.push(r.retired);
@@ -346,8 +347,30 @@ export async function runSync({ dryRun = false, force = false, cfg = config(), l
         else { res.failed.push(`${a.name}: ${e.message.slice(0, 160)}`); if (/ECONNREFUSED|fetch failed|timeout/i.test(e.message) || NO_WRITE.test(e.message)) break; }
       }
     }
-    // gone locally: forget them here (the hive keeps the last version; retire it there if it is wrong)
-    for (const n of gone) if (!keep.has(n)) delete st.assets[n];
+    // gone locally (deleted, moved to an archive or into a skill): marked stale in the hive, so agents stop finding it and
+    // the hub deletes it after a week nobody uses it; only this machine's own (the hub refuses another's). A name that
+    // only moved scope (shared <-> private) was retired above. Older hubs: just forgotten here.
+    const moved = new Set(changed.map(prior).filter(Boolean));
+    res.stale = [];
+    const stales = atLeast(hubV, STALE_HUB);
+    for (const n of gone) {
+      if (keep.has(n)) continue;
+      if (stales && !moved.has(n) && !st.assets[n]?.refused && !st.assets[n]?.denied) {
+        let done = false;
+        for (const kind of st.assets[n]?.kind ? [st.assets[n].kind] : ['memory', 'rule']) {
+          try {
+            await remoteJson('hive_retire', { kind, name: n, stale: true, reason: `removed from ${os.hostname()} (memory sync): deleted or moved into a skill / archive` }, { id, cfg });
+            res.stale.push(n); done = true; break;
+          } catch (e) {
+            if (/No (memory|rule) "/.test(e.message) || /belongs to machine|403/.test(e.message)) { done = true; continue; } // not there / not ours: nothing to do
+            if (/ECONNREFUSED|fetch failed|timeout/i.test(e.message)) break; // retry next run
+            done = true; res.failed.push(`${n} (stale): ${e.message.slice(0, 160)}`); break;
+          }
+        }
+        if (!done) continue; // hub unreachable: keep it to retry
+      }
+      delete st.assets[n];
+    }
     if (res.kept.length) res.note = `hub older than ${SCOPE_HUB}: ${res.kept.length} machine / agent memories kept on this machine`;
     if (!res.failed.length) st.last = new Date().toISOString();
     st.lastResult = { ...res, at: new Date().toISOString() };

@@ -17,7 +17,7 @@ const USAGE = `Usage: node usage.mjs <command> [options]
   rate [--days=N] [--json]            calibrate: weighted tokens per 1% of the 5-hour and weekly limit
   rate --set=<5h>[,<week>]            set the rate by hand (machines without plan samples, e.g. long-lived token)
   budget <pct> [--window=5h|week] [--split=N] [--json]   % of a limit → token budget (split across N agents)
-  spent [--sid=S|--cwd=DIR] [--since=HH:MM] [--by-agent] [--json]   session spend, main thread + each subagent, in %
+  spent [--sid=S|--cwd=DIR] [--since=HH:MM] [--by-agent] [--json [--rows]]   session spend, main thread + each subagent, in % (--rows: also [ms, weighted] per response)
   phase record --task=ID --phase=P --from=T [--to=T] [--agent=A] [--sid=S]   save one phase sample (T = HH:MM | ISO)
   phase scan --task=ID [--sid=S] [--dry-run]   save samples from [phase:<name>:start|end] markers the agents wrote
   phase list [--task=ID] [--project=P] | drop --task=ID [--phase=P]
@@ -750,7 +750,7 @@ async function spent() {
     return { agent: k, name: meta?.name || meta?.agentType || '', description: meta?.description || '', ...t, w: Math.round(t.w), pct5: pct(t.w, rate, 'five_hour'), pctWeek: pct(t.w, rate, 'seven_day') };
   }).filter((r) => r.msgs);
   const total = sum(rs);
-  if (flags.json) { out(JSON.stringify({ sid, since: new Date(from).toISOString(), total: { ...total, pct5: pct(total.w, rate, 'five_hour'), pctWeek: pct(total.w, rate, 'seven_day') }, agents: rows })); return; }
+  if (flags.json) { out(JSON.stringify({ sid, since: new Date(from).toISOString(), total: { ...total, pct5: pct(total.w, rate, 'five_hour'), pctWeek: pct(total.w, rate, 'seven_day') }, agents: rows, ...(flags.rows ? { rows: rs.map((r) => [r.ms, Math.round(r.w)]) } : {}) })); return; }
   out(`session ${sid}${flags.since ? ` since ${flags.since}` : ''}: ${fmtK(total.w)} weighted · ${pctStr(total.w, rate)} · ${total.msgs} responses`);
   if (flags['by-agent'] || rows.length > 1) for (const r of rows.sort((a, b) => b.w - a.w)) out(`  ${(r.agent === 'main' ? 'main' : `${r.name || r.agent}`).padEnd(22)} ${fmtK(r.w).padStart(7)} · ${pctStr(r.w, rate)}${r.description ? ` · ${oneLine(r.description, 50)}` : ''}`);
 }

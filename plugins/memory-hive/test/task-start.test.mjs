@@ -1,5 +1,5 @@
 // node --test plugins/memory-hive/test/*.test.mjs   (no dependencies, no hub: the hive calls are injected)
-// task-start: estimate order, start / end; task-nudge: what counts as work and the hook end to end.
+// task-start: estimate order, start / end; calibrate; task-nudge: what counts as work, end to end through hive-hook.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -17,7 +17,8 @@ process.env.GIT_CEILING_DIRECTORIES = FX;
 for (const k of ['HIVE_PROJECT', 'HIVE_PARENT_PROJECT', 'HIVE_TASK_ID', 'HIVE_AGENT_MODE', 'CLAUDE_PROJECT_DIR']) delete process.env[k];
 
 const { classifyPrompt, isWorkPrompt, nudge, TASK_START } = await import('../scripts/task-nudge.mjs');
-const { estimate, actualOf, samplesOf, measure, sizeOf, parseArgs, taskCli, usageTool } = await import('../scripts/task-start.mjs');
+const { estimate, actualOf, samplesOf, measure, sizeOf, parseArgs, taskCli, usageTool, rates, sizeDefaults, SIZE } = await import('../scripts/task-start.mjs');
+const { calibrateCli, newDefaults, deviation } = await import('../scripts/calibrate.mjs');
 test.after(() => fs.rmSync(FX, { recursive: true, force: true }));
 
 test('questions are not work', () => {
@@ -161,7 +162,8 @@ test('end with responses: split with the other task of the session, waiting left
 });
 
 const hook = (mode, input, env = {}) => {
-  const r = spawnSync(process.execPath, [path.join(HERE, '..', 'scripts', 'task-nudge.mjs'), mode], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8', env: { ...process.env, ...env } });
+  // port 9 (discard): the telemetry half of the hook finds no hub
+  const r = spawnSync(process.execPath, [path.join(HERE, '..', 'scripts', 'hive-hook.mjs'), { prompt: 'UserPromptSubmit', post: 'PostToolUse' }[mode]], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8', env: { ...process.env, HIVE_URL: 'http://127.0.0.1:9', HIVE_TOKEN: 'x', ...env } });
   assert.equal(r.status, 0); assert.equal(r.stderr, '');
   return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null;
 };
@@ -193,7 +195,7 @@ test('hook: a hive_query without feedback → one reminder after 5 calls; feedba
   const q = (sid, id) => nudge('post', { ...tool(sid, 'mcp__plugin_memory-hive_hive__hive_query'), tool_response: [{ type: 'text', text: JSON.stringify({ query_id: id }) }] });
   q('q1', 79);
   for (let i = 1; i < 5; i++) assert.equal(nudge('post', tool('q1', 'Read')), null);
-  assert.match(nudge('post', tool('q1', 'Read')).hookSpecificOutput.additionalContext, /Truy vấn #79 .*hive_feedback/);
+  assert.match(nudge('post', tool('q1', 'Read')), /Truy vấn #79 .*hive_feedback/);
   for (let i = 0; i < 8; i++) assert.equal(nudge('post', tool('q1', 'Read')), null);
   q('q1', 80); nudge('post', tool('q1', 'mcp__plugin_memory-hive_hive__hive_feedback'));
   for (let i = 0; i < 8; i++) assert.equal(nudge('post', tool('q1', 'Read')), null);
@@ -219,11 +221,67 @@ test('hook: old sessions are dropped from the state file; task-start marks its s
   assert.equal(st.sessions.old, undefined); assert.equal(st.sessions.s7.started, 'H-1');
 });
 
-test('hooks.json runs task-nudge with the shim banner off', () => {
+test('hook: one process does the reminder and the telemetry', () => {
+  const spool = path.join(HOME, '.memory-hive', 'spool.jsonl');
+  fs.rmSync(spool, { force: true });
+  hook('post', tool('s8', 'Read'));
+  assert.match(fs.readFileSync(spool, 'utf8'), /"tool_use".*"Read"/);
   const { hooks } = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'hooks', 'hooks.json'), 'utf8'));
-  for (const [event, mode] of [['UserPromptSubmit', 'prompt'], ['PostToolUse', 'post']]) {
-    const h = hooks[event].flatMap((g) => g.hooks).find((x) => x.command.includes('task-nudge.mjs'));
-    assert.equal(h.command, `PROTO_REPORTER=text node "\${CLAUDE_PLUGIN_ROOT}/scripts/task-nudge.mjs" ${mode}`);
-    assert.equal(h.shell, 'bash');
+  for (const [event, groups] of Object.entries(hooks)) {
+    const list = groups.flatMap((g) => g.hooks);
+    assert.equal(list.length, 1, event);
+    assert.equal(list[0].command, `PROTO_REPORTER=text node "\${CLAUDE_PLUGIN_ROOT}/scripts/hive-hook.mjs" ${event}`);
+    assert.equal(list[0].shell, 'bash');
   }
+});
+
+test('rates: the saved rate is read, not recomputed; without one budget, then rate', () => {
+  const asked = [];
+  const usage = (answer) => ({ available: true, run: (a) => { asked.push(a[0]); return answer(a) || ''; } });
+  assert.deepEqual(rates(usage((a) => (a[0] === 'budget' ? JSON.stringify({ rate: { perPct: a[2] === '--window=5h' ? 5 : 7 } }) : ''))), { h5: 5, wk: 7 });
+  assert.deepEqual(asked.splice(0), ['budget', 'budget']);
+  assert.equal(rates(usage((a) => (a[0] === 'rate' ? '{"five_hour":{"perPct":8}}' : ''))).h5, 8);
+  assert.deepEqual(asked.splice(0), ['budget', 'rate']);
+  const f = path.join(HOME, '.daily-assistant', 'usage', 'rate.json');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, '{"five_hour":{"perPct":11},"seven_day":{"perPct":22}}');
+  assert.deepEqual(rates(usage(() => '')), { h5: 11, wk: 22 });
+  assert.deepEqual(asked, []);
+  fs.rmSync(f);
+});
+
+const NOW = Date.UTC(2026, 0, 31);
+const sized = (id, size, tokens, minutes, { project = 'p', wall = true, ago = 1 } = {}) => ({ id, title: `việc ${id}`, project, status: 'done', updated: new Date(NOW - ago * 864e5).toISOString(),
+  detail: `est: tokens=1000000 minutes=10 basis=mặc-định size=${size} samples=0`, result: `actual: tokens=${tokens} minutes=${minutes}${wall ? ` wall=${minutes} shared=0` : ''}` });
+
+test('calibrate: medians per size from 5 tasks on; minutes only without waiting; order S ≤ M ≤ L kept', () => {
+  const five = (size, tokens, o) => [1, 2, 3, 4, 5].map((i) => sized(`${size}${i}`, size, tokens * i, 4 * i, o));
+  const at = (list) => newDefaults(samplesOf(list), SIZE);
+  const a = at([...five('S', 1e5), ...five('M', 5e5, { wall: false }), ...five('L', 2e6).slice(1)]).next;
+  assert.deepEqual([a.S.tokens, a.S.minutes], [3e5, 12]);
+  assert.deepEqual([a.M.tokens, a.M.minutes, a.M.nMinutes], [1.5e6, SIZE.M.minutes, 0]);
+  assert.deepEqual([a.L.tokens, a.L.n], [SIZE.L.tokens, 4]);
+  const b = at(five('S', 1e6));
+  assert.deepEqual(b.kept, ['tokens']); assert.equal(b.next.S.tokens, SIZE.S.tokens); assert.equal(b.next.S.minutes, 12);
+  const d = deviation(samplesOf([sized(1, 'M', 1.2e6, 10), sized(2, 'M', 3e6, 30)]), (s) => s.project)[0];
+  assert.deepEqual([d.n, d.tokens, d.closeTokens, d.minutes, d.closeMinutes], [2, 2.1, 1, 2, 1]);
+});
+
+test('calibrate: dry run saves nothing; a run feeds the next task start; old tasks are left out', async () => {
+  const list = [...[1, 2, 3, 4, 5].map((i) => sized(i, 'M', 2e6, 20)), sized(6, 'M', 9e9, 9, { ago: 40 }), sized(7, 'S', 1e5, 1, { project: 'q' })];
+  const asked = [];
+  const go = async (argv) => { const lines = []; const code = await calibrateCli(argv, { call: async () => list, usage: { available: true, run: (a) => { asked.push(a[0]); return ''; } }, now: NOW, print: (l) => lines.push(l), printErr: (l) => lines.push(l) }); return { code, text: lines.join('\n') }; };
+  const f = path.join(HOME, '.memory-hive', 'estimate.json');
+  const dry = await go(['--dry-run', '--project=q']);
+  assert.equal(dry.code, 0); assert.match(dry.text, /từ 6 task/); assert.match(dry.text, /\| M \| 1M → 2M \| 15 phút → 20 phút \| 5 \/ 5 \|/);
+  assert.match(dry.text, /q · S/); assert.doesNotMatch(dry.text, /p · M/); assert.equal(fs.existsSync(f), false);
+  assert.match((await run(['x', '--project', 'z', '--dry-run'], fakeHive())).text, /chưa hiệu chỉnh lần nào.*task calibrate/);
+  asked.length = 0;
+  assert.match((await go(['--by=task'])).text, /#5 việc 5/); assert.ok(asked.includes('rate'));
+  assert.deepEqual(sizeDefaults().M, { tokens: 2e6, minutes: 20 });
+  assert.equal((await go(['--days=x'])).code, 2); assert.equal((await go(['--by=x'])).code, 2);
+  fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), computed: new Date().toISOString() }));
+  const r = await run(['x', '--project', 'z', '--size=M', '--dry-run'], fakeHive());
+  assert.match(r.text, /~2M weighted/); assert.doesNotMatch(r.text, /calibrate/);
+  fs.rmSync(f);
 });

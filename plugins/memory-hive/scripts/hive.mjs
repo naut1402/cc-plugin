@@ -14,6 +14,8 @@
 //                                                join as a remote worker: claim runnable tasks of this project and run them headless
 //   node hive.mjs task start "<title>" [--id=<ID>] [--todo "<item>"]... | task end <H-n|n|ID> [--result "<text>"] [--outputs=<n> --kind=<type>]
 //                                                one command: estimate + hive task + todos, then actual vs estimate (task-start.mjs)
+//   node hive.mjs task calibrate [--days=30] [--project=<repo>] [--by=project|task] [--dry-run] [--json]
+//                                                refresh the token rate and the size defaults from finished tasks (calibrate.mjs)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -201,9 +203,9 @@ try {
   else if (cmd === 'task') {
     // raw argv: task-start repeats flags (--todo), which the parser above would collapse
     const [verb, ...rest] = process.argv.slice(process.argv.indexOf('task') + 1);
-    if (verb !== 'start' && verb !== 'end') throw new Error('task start "<title>" … | task end <H-n|n|ID> …');
-    const { taskCli } = await import('./task-start.mjs');
-    process.exitCode = await taskCli(verb === 'end' ? [verb, ...rest] : rest);
+    if (!['start', 'end', 'calibrate'].includes(verb)) throw new Error('task start "<title>" … | task end <H-n|n|ID> … | task calibrate …');
+    if (verb === 'calibrate') process.exitCode = await (await import('./calibrate.mjs')).calibrateCli(rest);
+    else process.exitCode = await (await import('./task-start.mjs')).taskCli(verb === 'end' ? [verb, ...rest] : rest);
   }
   else if (cmd === 'sync') {
     // --auto (started by the SessionStart hook): only when on and due, no output

@@ -7,6 +7,7 @@
 // Same as  node hive.mjs task start … / task end …
 // Project = git repo of the current folder (any repo, work or personal; a worktree counts for the main repo).
 // No task ID → the hive task number (H-<n>). An open task with the same ID / title is reused.
+// Size defaults: built in, or the ones `hive.mjs task calibrate` saved (calibrate.mjs, once a week).
 // Estimate = mean of the project's finished tasks of the same difficulty (--level, else S/M/L from --size or the number
 // of todos), blended with the default of that size, which counts as PRIOR_WEIGHT tasks: (Σ actual + k × default) / (n + k).
 // Actual (end) = the session's tokens since the start; a response made while other tasks of the same session were open
@@ -16,13 +17,15 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, identity, projectOf, remoteJson, HOME } from './client.mjs';
+import { config, identity, projectOf, readJson, remoteJson, writeJson, HOME, STATE } from './client.mjs';
 import { markStarted, TASK_START } from './task-nudge.mjs';
 
 const USAGE = path.join(HOME, '.daily-assistant', 'bin', 'usage.mjs');
 const DEFAULT_RATES = { h5: 640000, wk: 2220000 }; // weighted tokens per 1% of the 5-hour / weekly limit
-const LEVELS = ['低', '中', '高', '極高'];
-const SIZE = { S: { tokens: 0.4e6, minutes: 5 }, M: { tokens: 1e6, minutes: 15 }, L: { tokens: 3e6, minutes: 45 } };
+export const LEVELS = ['低', '中', '高', '極高'];
+export const SIZE = { S: { tokens: 0.4e6, minutes: 5 }, M: { tokens: 1e6, minutes: 15 }, L: { tokens: 3e6, minutes: 45 } };
+const CALIBRATION = path.join(STATE, 'estimate.json');
+const CALIBRATE_DAYS = 7;
 export const PRIOR_WEIGHT = 2; // the size default weighs as much as this many finished tasks
 export const IDLE_MIN = 10; // a longer gap between two responses is waiting, not work
 const OPEN = 'todo,claimed,running,blocked';
@@ -59,6 +62,17 @@ export function actualOf(t) {
 
 export const sizeOf = (todos, size) => { const s = String(size || '').toUpperCase(); return SIZE[s] ? s : todos <= 2 ? 'S' : todos <= 5 ? 'M' : 'L'; };
 
+/** What `task calibrate` saved: { computed, sizes: { S: { tokens, minutes }, … } }. */
+export const calibration = () => readJson(CALIBRATION, null);
+export const saveCalibration = (c) => writeJson(CALIBRATION, c);
+/** Default cost per size: the calibrated values over the built-in ones. */
+export function sizeDefaults(c = calibration()) {
+  return Object.fromEntries(Object.entries(SIZE).map(([k, d]) => {
+    const own = c?.sizes?.[k] || {};
+    return [k, { tokens: own.tokens > 0 ? own.tokens : d.tokens, minutes: own.minutes > 0 ? own.minutes : d.minutes }];
+  }));
+}
+
 const field = (re, t) => re.exec(t.detail || '')?.[1];
 /** Session and time span of a task; open tasks run until now. */
 export function spanOf(t, now = Date.now()) {
@@ -66,7 +80,8 @@ export function spanOf(t, now = Date.now()) {
 }
 const together = (a, b) => a.sid && a.sid !== '-' && a.sid === b.sid && a.from < b.to && b.from < a.to;
 
-/** Finished tasks usable as samples: { project, difficulty, tokens, minutes }. Left out: test and sub tasks, tasks without
+/** Finished tasks usable as samples: { task, project, difficulty, size, tokens, minutes, est, active }; `est` = what was
+ *  estimated, `active` = the minutes leave out waiting (`wall=` recorded). Left out: test and sub tasks, tasks without
  *  measured tokens, tasks that ran beside others in one session before their tokens were split (no `shared=`). */
 export function samplesOf(done) {
   const spans = done.map((t) => spanOf(t));
@@ -74,25 +89,26 @@ export function samplesOf(done) {
     const a = actualOf(t);
     if (!a || /^TEST-/i.test(t.title) || /^#\d+\s*›/.test(t.title)) return [];
     if (!/ shared=\d+/.test(t.result || '') && spans.some((s, j) => j !== i && together(spans[i], s))) return [];
-    const difficulty = field(/^est: .*\blevel=(\S+)/m, t) || field(/^est: .*\bsize=([SML])\b/m, t) || field(/cỡ ([SML]) theo/, t) || (t.todos?.length ? sizeOf(t.todos.length) : 'M');
-    return [{ project: t.project || '', difficulty, ...a }];
+    const size = field(/^est: .*\bsize=([SML])\b/m, t) || field(/cỡ ([SML]) theo/, t) || (t.todos?.length ? sizeOf(t.todos.length) : 'M');
+    const e = /^est: tokens=(\d+) minutes=(\d+)/m.exec(t.detail || '');
+    return [{ task: t, project: t.project || '', difficulty: field(/^est: .*\blevel=(\S+)/m, t) || size, size, ...a, est: e ? { tokens: +e[1], minutes: +e[2] } : null, active: / wall=\d+/.test(t.result || '') }];
   });
 }
 
 /** Estimate = (Σ actual of the project's tasks of this difficulty + k × size default) / (n + k). */
-export function estimate({ project = '', todos = [], level, size }, { done = [] } = {}) {
+export function estimate({ project = '', todos = [], level, size }, { done = [], sizes = SIZE } = {}) {
   const pick = sizeOf(todos.length, size);
   const difficulty = LEVELS.includes(level) ? level : pick;
   const same = samplesOf(done).filter((s) => s.project === project && s.difficulty === difficulty);
   const blend = (key) => {
     const xs = same.map((s) => s[key]).filter((x) => x > 0);
-    return (xs.reduce((a, x) => a + x, 0) + PRIOR_WEIGHT * SIZE[pick][key]) / (xs.length + PRIOR_WEIGHT);
+    return (xs.reduce((a, x) => a + x, 0) + PRIOR_WEIGHT * sizes[pick][key]) / (xs.length + PRIOR_WEIGHT);
   };
   const name = LEVELS.includes(level) ? `mức ${level}` : `cỡ ${pick}`;
   const why = LEVELS.includes(level) ? '' : SIZE[String(size || '').toUpperCase()] ? ' theo --size' : ` theo ${todos.length} việc`;
   const xs = same.map((s) => s.tokens);
   const basis = same.length
-    ? `${name}${why}: trung bình ${same.length} task đã xong của ${project || '(chung)'} (${fmtM(mean(xs))}, từ ${fmtM(Math.min(...xs))} tới ${fmtM(Math.max(...xs))}) gộp mức mặc định ${fmtM(SIZE[pick].tokens)}`
+    ? `${name}${why}: trung bình ${same.length} task đã xong của ${project || '(chung)'} (${fmtM(mean(xs))}, từ ${fmtM(Math.min(...xs))} tới ${fmtM(Math.max(...xs))}) gộp mức mặc định ${fmtM(sizes[pick].tokens)}`
     : `${name}${why}: mức mặc định, project chưa có task cùng độ khó`;
   return { tokens: blend('tokens'), minutes: blend('minutes'), difficulty, size: pick, level: LEVELS.includes(level) ? level : '', samples: same.length, basis };
 }
@@ -118,9 +134,16 @@ export function usageTool(file = USAGE) {
   };
 }
 
-function rates(usage) {
-  let j = null;
-  try { j = JSON.parse(usage.run(['rate', '--json'])); } catch { /* no usage.mjs / no rate yet */ }
+const json = (text) => { try { return JSON.parse(text); } catch { return null; } };
+/** Weighted tokens per 1% of the limits: the saved rate (`usage.mjs rate` rescans weeks of transcripts), computed only
+ *  when there is none. A usage folder moved by the daily-assistant config is asked through `budget`. */
+export function rates(usage) {
+  let j = readJson(path.join(HOME, '.daily-assistant', 'usage', 'rate.json'), null);
+  if (!j?.five_hour && !j?.seven_day && usage.available) {
+    const saved = (w) => json(usage.run(['budget', '1', `--window=${w}`, '--json']))?.rate;
+    const five_hour = saved('5h');
+    j = five_hour ? { five_hour, seven_day: saved('week') } : json(usage.run(['rate', '--json']));
+  }
   return { h5: j?.five_hour?.perPct || DEFAULT_RATES.h5, wk: j?.seven_day?.perPct || DEFAULT_RATES.wk };
 }
 
@@ -170,7 +193,9 @@ async function start({ flags, pos }, { call, usage, cwd, env, print }) {
   const level = str(flags.level);
   if (level && !LEVELS.includes(level)) warnings.push(`(--level: ${LEVELS.join(' | ')}, bỏ qua "${level}")`);
   const done = await listTasks(call, { status: 'done', limit: 500 });
-  const est = estimate({ project, todos, level, size: str(flags.size) }, { done });
+  const cal = calibration();
+  const est = estimate({ project, todos, level, size: str(flags.size) }, { done, sizes: sizeDefaults(cal) });
+  if (!(Date.now() - Date.parse(cal?.computed) < CALIBRATE_DAYS * 864e5)) warnings.push(`(${cal ? `hiệu chỉnh lần cuối ${cal.computed.slice(0, 10)}` : 'chưa hiệu chỉnh lần nào'}: mỗi tuần chạy một lần node "${path.posix.join(path.posix.dirname(TASK_START), 'hive.mjs')}" task calibrate)`);
   const r = rates(usage);
   const pct5 = (est.tokens / r.h5).toFixed(1), pctW = (est.tokens / r.wk).toFixed(1);
   const estLine = `est: tokens=${Math.round(est.tokens)} minutes=${Math.round(est.minutes)} basis=${est.samples ? 'trung-bình' : 'mặc-định'} size=${est.size}${est.level ? ` level=${est.level}` : ''} samples=${est.samples}`;

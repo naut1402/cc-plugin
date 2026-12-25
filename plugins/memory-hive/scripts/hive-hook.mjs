@@ -3,6 +3,7 @@
 // - PostToolUse / PostToolUseFailure: append one telemetry line locally (no network) — tool, skill, MCP server,
 //   subagent type, command head; with activity_log detail / full also what the call touched (activity.mjs,
 //   redacted before it is spooled). The spool is sent in batches.
+//   Also the task / feedback reminders (task-nudge.mjs), on UserPromptSubmit too.
 // - SessionStart: say hello to the hive, inject unread messages / assigned tasks (only when there are some);
 //   start a detached memory sync when it is on and due (sync.mjs); hand this session's project to the sessions its
 //   shell starts (HIVE_PARENT_PROJECT through CLAUDE_ENV_FILE), so a headless `claude -p` run from a scratch
@@ -18,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { config, identity, api, spool, spoolInfo, flush, readJson, writeJson, STATE, HOME } from './client.mjs';
 import { syncDue } from './sync.mjs';
 import { followDue, followNotice } from './follow.mjs';
+import { nudge } from './task-nudge.mjs';
 import { activityLevel, toolData, promptData, sessionData, clip } from './activity.mjs';
 
 const event = process.argv[2] || '';
@@ -27,7 +29,7 @@ let exitCode = 0;
 function readStdin() {
   try { return JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { return {}; }
 }
-const out = (o) => process.stdout.write(JSON.stringify(o));
+const out = (o) => fs.writeSync(1, JSON.stringify(o)); // sync: the process exits right after
 const context = (name, text) => out({ hookSpecificOutput: { hookEventName: name, additionalContext: text } });
 
 /** "git push origin x" → "git push"; "node C:/a/b/tool.mjs --x" → "node tool.mjs"; env assignments dropped. */
@@ -125,12 +127,17 @@ export function shareProject(id, file = process.env.CLAUDE_ENV_FILE) {
   try { fs.appendFileSync(file, `export HIVE_PARENT_PROJECT='${name}'\n`); return true; } catch { return false; }
 }
 
+/** A reminder must never break the telemetry, nor the agent. */
+function reminder(mode, inp, cfg) { try { return nudge(mode, inp, { cfg }); } catch { return null; } }
+
 const fmtMsg = (m) => `- #${m.id} from ${m.sender}${m.kind !== 'info' ? ` [${m.kind}]` : ''}: ${m.text.length > 400 ? `${m.text.slice(0, 400)}…` : m.text}`;
 
 async function main() {
   const inp = readStdin();
   const cfg = config();
   if (cfg.disabled) return;
+  const remind = event === 'PostToolUse' ? reminder('post', inp, cfg) : event === 'UserPromptSubmit' ? reminder('prompt', inp, cfg) : null;
+  if (remind && event === 'PostToolUse') context(event, remind); // before the flush, which may wait for the hub
   const id = identity(inp.cwd || process.cwd(), { session: inp.session_id });
   const opts = { id, cfg };
   const level = activityLevel(cfg);
@@ -168,7 +175,7 @@ async function main() {
         ? api('GET', `/api/hive/recall?limit=3&q=${encodeURIComponent(String(inp.prompt).slice(0, 300))}`, undefined, { ...opts, timeout: 1500 }).catch(() => null)
         : null,
     ]);
-    const lines = [];
+    const lines = remind ? [remind] : [];
     if (msgs?.length) lines.push('New hive messages:', ...msgs.map(fmtMsg));
     const hits = (recall?.results || []).filter((r) => r.score >= (cfg.recallMinScore ?? 4));
     if (hits.length) lines.push(`Hive knowledge that may help (hive_get <id> for the full text; hive_feedback query_id=${recall.query_id}):`, ...hits.map((r) => `- ${r.id} ${r.title}: ${r.snippet}`));

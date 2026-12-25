@@ -1,16 +1,14 @@
 {
-  "description": "memory-hive: telemetry to the hub (tool / skill / MCP / subagent / command counts, token usage; optional redacted activity log, option activity_log) and delivery of hive messages and tasks; a reminder to start a task (task-start) for real work (task-nudge.mjs). Every hook uses the shell form with PROTO_REPORTER=text: a proto node shim otherwise prints a banner on stdout and Claude Code rejects the hook JSON",
+  "description": "memory-hive: telemetry to the hub (tool / skill / MCP / subagent / command counts, token usage; optional redacted activity log, option activity_log) and delivery of hive messages and tasks; a reminder to start a task (task-start) for real work (task-nudge.mjs, same process). Every hook uses the shell form with PROTO_REPORTER=text: a proto node shim otherwise prints a banner on stdout and Claude Code rejects the hook JSON",
   "hooks": {
     "SessionStart": [
       { "hooks": [ { "type": "command", "command": "PROTO_REPORTER=text node \"${CLAUDE_PLUGIN_ROOT}/scripts/hive-hook.mjs\" SessionStart", "shell": "bash", "timeout": 10 } ] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "PROTO_REPORTER=text node \"${CLAUDE_PLUGIN_ROOT}/scripts/hive-hook.mjs\" UserPromptSubmit", "shell": "bash", "timeout": 5 } ] },
-      { "hooks": [ { "type": "command", "command": "PROTO_REPORTER=text node \"${CLAUDE_PLUGIN_ROOT}/scripts/task-nudge.mjs\" prompt", "shell": "bash", "timeout": 5 } ] }
+      { "hooks": [ { "type": "command", "command": "PROTO_REPORTER=text node \"${CLAUDE_PLUGIN_ROOT}/scripts/hive-hook.mjs\" UserPromptSubmit", "shell": "bash", "timeout": 5 } ] }
     ],
     "PostToolUse": [
-      { "matcher": "*", "hooks": [ { "type": "command", "command": "PROTO_REPORTER=text node \"${CLAUDE_PLUGIN_ROOT}/scripts/hive-hook.mjs\" PostToolUse", "shell": "bash", "timeout": 5 } ] },
-      { "matcher": "*", "hooks": [ { "type": "command", "command": "PROTO_REPORTER=text node \"${CLAUDE_PLUGIN_ROOT}/scripts/task-nudge.mjs\" post", "shell": "bash", "timeout": 5 } ] }
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "PROTO_REPORTER=text node \"${CLAUDE_PLUGIN_ROOT}/scripts/hive-hook.mjs\" PostToolUse", "shell": "bash", "timeout": 5 } ] }
     ],
     "PostToolUseFailure": [
       { "matcher": "*", "hooks": [ { "type": "command", "command": "PROTO_REPORTER=text node \"${CLAUDE_PLUGIN_ROOT}/scripts/hive-hook.mjs\" PostToolUseFailure", "shell": "bash", "timeout": 5 } ] }

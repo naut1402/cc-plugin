@@ -1,7 +1,7 @@
 {
   "name": "memory-hive",
   "description": "Join the memory-hub hive: shared knowledge query, sync of skills / scripts / agents / rules between machines, messages and tasks between agents, one-command task start / end with an estimate, remote workers, usage telemetry",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "author": { "name": "tttuan" },
   "license": "Apache-2.0",
   "skills": ["./skills/"]

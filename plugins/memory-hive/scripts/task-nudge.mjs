@@ -4,7 +4,8 @@
 //   node task-nudge.mjs prompt   UserPromptSubmit: a prompt that looks like work (task ID, 2+ list items, an imperative
 //                                request) and no task started in this session → one line of context with the command.
 //   node task-nudge.mjs post     PostToolUse: marks the session started when task-start / hive_task_create runs; after
-//                                15 tool calls on work without it, one reminder.
+//                                15 tool calls on work without it, one reminder. Also: hive_query without a
+//                                hive_feedback after 5 more tool calls → one reminder per query.
 // Silent for subagents (agent_id), headless hive workers (they already have their task), with the plugin's hooks paused
 // (client.json "disabled") or with client.json "taskNudge": { "mode": "off" }.
 // State: ~/.memory-hive/task-nudge.json (per session, pruned after 3 days). Never fails the agent: any error → exit 0.
@@ -18,6 +19,7 @@ export const NUDGE_STATE = path.join(STATE, 'task-nudge.json');
 const KEEP_MS = 3 * 864e5;
 const POST_CALLS = 15;
 const MAX_PROMPT_NUDGES = 3;
+const FEEDBACK_CALLS = 5;
 
 /** Absolute path, forward slashes: the Bash tool does not expand ${CLAUDE_PLUGIN_ROOT}. */
 export const TASK_START = path.join(path.dirname(fileURLToPath(import.meta.url)), 'task-start.mjs').replace(/\\/g, '/');
@@ -60,6 +62,19 @@ export function classifyPrompt(text) {
 export const isWorkPrompt = (text) => classifyPrompt(text).work;
 
 // ---------- the hook ----------
+const queryId = (r) => /\\?"query_id\\?"\s*:\s*(\d+)/.exec(typeof r === 'string' ? r : JSON.stringify(r ?? ''))?.[1];
+
+/** hive_query not rated yet: returns the query id when it is time to remind, once per query. */
+function unrated(s, inp) {
+  const tool = inp.tool_name || '';
+  if (/hive_feedback$/.test(tool)) { delete s.query; return null; }
+  if (/hive_query$/.test(tool)) { const id = queryId(inp.tool_response); if (id) s.query = { id, calls: 0 }; return null; }
+  if (!s.query || ++s.query.calls < FEEDBACK_CALLS) return null;
+  const { id } = s.query;
+  delete s.query;
+  return id;
+}
+
 const START = `node "${TASK_START}" "<tiêu đề>" [--id=<task ID>] --todo "<việc 1>" --todo "<việc 2>"`;
 const context = (hookEventName, additionalContext) => ({ hookSpecificOutput: { hookEventName, additionalContext } });
 const STARTED_CMD = /task-start\.mjs|hive\.mjs["']?\s+task\s+start\b/;
@@ -81,7 +96,7 @@ export function nudge(mode, inp, { cfg = config(), env = process.env } = {}) {
     writeState(st);
     if (s.prompts > MAX_PROMPT_NUDGES) return null;
     const what = c.id ? ` (${c.id})` : c.items >= 2 ? ` (${c.items} mục)` : '';
-    return context('UserPromptSubmit', `[task-estimate] Prompt này trông như một việc${what}. Nếu đúng là việc (không phải hỏi đáp, không phải một lệnh): trước lệnh điều tra đầu tiên chạy \`${START}\` — project tự lấy theo git repo (cả repo cá nhân), không có ID thì mã là H-<n>; báo user dòng "Ước lượng" nó in ra. Xong việc: \`node "${TASK_START}" end <mã> --result "<kết quả>"\`.`);
+    return context('UserPromptSubmit', `[task-estimate] Prompt này trông như một việc${what}. Nếu đúng là việc (không phải hỏi đáp, không phải một lệnh): trước lệnh điều tra đầu tiên chạy \`${START}\` — project tự lấy theo git repo (cả repo cá nhân), không có ID thì mã là H-<n>; báo user dòng "Ước lượng" nó in ra. Xong việc: \`node "${TASK_START}" end <mã> --result "<kết quả>" --outputs=<n> --kind=<loại>\`.`);
   }
 
   if (mode === 'post') {
@@ -89,11 +104,13 @@ export function nudge(mode, inp, { cfg = config(), env = process.env } = {}) {
     if ((tool === 'Bash' || tool === 'PowerShell') && STARTED_CMD.test(inp.tool_input?.command || '')) s.started = s.started || 'task-start';
     else if (/hive_task_create$/.test(tool)) s.started = s.started || 'hive_task_create';
     else s.calls = (s.calls || 0) + 1;
+    const query = unrated(s, inp);
     const remind = !s.started && s.work && s.calls >= POST_CALLS && !s.postNudged;
     if (remind) s.postNudged = true;
     writeState(st);
-    if (!remind) return null;
-    return context('PostToolUse', `[task-estimate] Đã ${s.calls} lần gọi tool cho việc này mà chưa có hive task. Chạy \`${START}\` ngay (thêm --start=<HH:MM lúc bắt đầu>) rồi báo user ước lượng; nếu đây chỉ là hỏi đáp thì bỏ qua.`);
+    const rate = query ? `[memory-hive] Truy vấn #${query} chưa được đánh giá. Gọi hive_feedback (query_id ${query}, helpful true / false, used = id kết quả đã dùng) để hive chỉnh tìm kiếm.` : '';
+    if (!remind) return rate ? context('PostToolUse', rate) : null;
+    return context('PostToolUse', `${rate ? `${rate}\n` : ''}[task-estimate] Đã ${s.calls} lần gọi tool cho việc này mà chưa có hive task. Chạy \`${START}\` ngay (thêm --start=<HH:MM lúc bắt đầu>) rồi báo user ước lượng; nếu đây chỉ là hỏi đáp thì bỏ qua.`);
   }
   return null;
 }

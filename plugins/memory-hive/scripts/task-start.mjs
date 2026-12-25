@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 // Start / end a task in one command: estimate + hive task + todos, then the actual and the error.
 //   node task-start.mjs "<title>" [--id=V-019] [--todo "<item>"]... [--done "<criteria>"] [--project=<repo>]
-//        [--level=低|中|高|極高] [--size=S|M|L] [--like=ID,ID] [--start=HH:MM|ISO] [--dry-run] [--json]
-//   node task-start.mjs end <H-n|n|ID> [--result "<text>"] [--since=HH:MM|ISO] [--sid=<session>] [--dry-run]
+//        [--level=低|中|高|極高] [--size=S|M|L] [--start=HH:MM|ISO] [--dry-run] [--json]
+//   node task-start.mjs end <H-n|n|ID> [--result "<text>"] [--outputs=N] [--kind="<PR|Issue|…>"]
+//        [--since=HH:MM|ISO] [--sid=<session>] [--dry-run]
 // Same as  node hive.mjs task start … / task end …
 // Project = git repo of the current folder (any repo, work or personal; a worktree counts for the main repo).
 // No task ID → the hive task number (H-<n>). An open task with the same ID / title is reused.
-// Estimate, first that works: usage.mjs estimate --like · done hive tasks with a similar title (their recorded actual)
-// · V-ID level · S/M/L from the number of todos ("thô, không có mẫu").
-// usage.mjs (~/.daily-assistant, plugin daily-assistant) is optional: without it default rates, no --like, and `end`
-// records the minutes only (tokens unknown).
+// Estimate = mean of the project's finished tasks of the same difficulty (--level, else S/M/L from --size or the number
+// of todos), blended with the default of that size, which counts as PRIOR_WEIGHT tasks: (Σ actual + k × default) / (n + k).
+// Actual (end) = the session's tokens since the start; a response made while other tasks of the same session were open
+// is split between them. Minutes leave out every gap over IDLE_MIN minutes without a response (waiting for a person).
+// usage.mjs (~/.daily-assistant, plugin daily-assistant) is optional: without it `end` records the wall-clock minutes
+// only (tokens unknown).
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,10 +21,12 @@ import { markStarted, TASK_START } from './task-nudge.mjs';
 
 const USAGE = path.join(HOME, '.daily-assistant', 'bin', 'usage.mjs');
 const DEFAULT_RATES = { h5: 640000, wk: 2220000 }; // weighted tokens per 1% of the 5-hour / weekly limit
-const LEVEL = { '低': { tokens: 11.4e6, minutes: 17.8 * 60 }, '中': { tokens: 25.9e6, minutes: 19.5 * 60 }, '高': { tokens: 44.4e6, minutes: 20.6 * 60 }, '極高': { tokens: 37.6e6, minutes: 20.6 * 60 } }; // per V-ID median, whole life of the V-ID
-const SIZE = { S: { tokens: 0.8e6, minutes: 30 }, M: { tokens: 3e6, minutes: 80 }, L: { tokens: 8e6, minutes: 200 } };
+const LEVELS = ['低', '中', '高', '極高'];
+const SIZE = { S: { tokens: 0.4e6, minutes: 5 }, M: { tokens: 1e6, minutes: 15 }, L: { tokens: 3e6, minutes: 45 } };
+export const PRIOR_WEIGHT = 2; // the size default weighs as much as this many finished tasks
+export const IDLE_MIN = 10; // a longer gap between two responses is waiting, not work
 const OPEN = 'todo,claimed,running,blocked';
-const HELP = 'usage: task-start.mjs "<title>" [--id=ID] [--todo "<item>"]... | end <H-n|n|ID> [--result "<text>"]';
+const HELP = 'usage: task-start.mjs "<title>" [--id=ID] [--todo "<item>"]... | end <H-n|n|ID> [--result "<text>"] [--outputs=N] [--kind=<type>]';
 
 export function parseArgs(argv) {
   const flags = { todo: [] };
@@ -40,14 +45,7 @@ const str = (v) => (v && v !== true ? String(v) : '');
 
 export const fmtM = (t) => (t >= 1e6 ? `${(t / 1e6).toFixed(2).replace(/\.?0+$/, '')}M` : `${Math.round(t / 1e3)}k`);
 export const fmtMin = (m) => (m >= 90 ? `${(m / 60).toFixed(1)} h` : `${Math.round(m)} phút`);
-const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; };
-const words = (s) => new Set(String(s).toLowerCase().replace(/^#\d+\s*›\s*/, '').split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !/^\d+$/.test(w)));
-export function similarity(a, b) {
-  const A = words(a), B = words(b);
-  if (!A.size || !B.size) return 0;
-  let n = 0; for (const w of A) if (B.has(w)) n++;
-  return n / Math.min(A.size, B.size);
-}
+const mean = (xs) => xs.reduce((a, x) => a + x, 0) / xs.length;
 
 /** What a finished task cost: the `actual:` line `end` writes, else its token total and the time in its text. */
 export function actualOf(t) {
@@ -59,36 +57,54 @@ export function actualOf(t) {
   return t.tokens > 0 ? { tokens: t.tokens, minutes } : null;
 }
 
-/** Minutes per M token of the tasks that recorded both (fallback 25). */
-export function minutesPerM(done) {
-  const r = done.map(actualOf).filter((a) => a && a.minutes && a.tokens).map((a) => a.minutes / (a.tokens / 1e6));
-  return r.length >= 2 ? median(r) : 25;
+export const sizeOf = (todos, size) => { const s = String(size || '').toUpperCase(); return SIZE[s] ? s : todos <= 2 ? 'S' : todos <= 5 ? 'M' : 'L'; };
+
+const field = (re, t) => re.exec(t.detail || '')?.[1];
+/** Session and time span of a task; open tasks run until now. */
+export function spanOf(t, now = Date.now()) {
+  return { sid: field(/^sid: (\S+)/m, t), from: Date.parse(field(/^start: (\S+)/m, t) || t.created), to: t.status === 'done' ? Date.parse(t.updated) : now };
+}
+const together = (a, b) => a.sid && a.sid !== '-' && a.sid === b.sid && a.from < b.to && b.from < a.to;
+
+/** Finished tasks usable as samples: { project, difficulty, tokens, minutes }. Left out: test and sub tasks, tasks without
+ *  measured tokens, tasks that ran beside others in one session before their tokens were split (no `shared=`). */
+export function samplesOf(done) {
+  const spans = done.map((t) => spanOf(t));
+  return done.flatMap((t, i) => {
+    const a = actualOf(t);
+    if (!a || /^TEST-/i.test(t.title) || /^#\d+\s*›/.test(t.title)) return [];
+    if (!/ shared=\d+/.test(t.result || '') && spans.some((s, j) => j !== i && together(spans[i], s))) return [];
+    const difficulty = field(/^est: .*\blevel=(\S+)/m, t) || field(/^est: .*\bsize=([SML])\b/m, t) || field(/cỡ ([SML]) theo/, t) || (t.todos?.length ? sizeOf(t.todos.length) : 'M');
+    return [{ project: t.project || '', difficulty, ...a }];
+  });
 }
 
-/** `usage.mjs estimate --like --json`: per-phase answer (total.w) or per-task history (median). */
-export function parseLikeEstimate(text) {
-  try {
-    const j = JSON.parse(text);
-    const tokens = j.total?.w ?? j.median;
-    return tokens > 0 ? { tokens, minutes: j.total?.active || null } : null;
-  } catch { return null; }
+/** Estimate = (Σ actual of the project's tasks of this difficulty + k × size default) / (n + k). */
+export function estimate({ project = '', todos = [], level, size }, { done = [] } = {}) {
+  const pick = sizeOf(todos.length, size);
+  const difficulty = LEVELS.includes(level) ? level : pick;
+  const same = samplesOf(done).filter((s) => s.project === project && s.difficulty === difficulty);
+  const blend = (key) => {
+    const xs = same.map((s) => s[key]).filter((x) => x > 0);
+    return (xs.reduce((a, x) => a + x, 0) + PRIOR_WEIGHT * SIZE[pick][key]) / (xs.length + PRIOR_WEIGHT);
+  };
+  const name = LEVELS.includes(level) ? `mức ${level}` : `cỡ ${pick}`;
+  const why = LEVELS.includes(level) ? '' : SIZE[String(size || '').toUpperCase()] ? ' theo --size' : ` theo ${todos.length} việc`;
+  const xs = same.map((s) => s.tokens);
+  const basis = same.length
+    ? `${name}${why}: trung bình ${same.length} task đã xong của ${project || '(chung)'} (${fmtM(mean(xs))}, từ ${fmtM(Math.min(...xs))} tới ${fmtM(Math.max(...xs))}) gộp mức mặc định ${fmtM(SIZE[pick].tokens)}`
+    : `${name}${why}: mức mặc định, project chưa có task cùng độ khó`;
+  return { tokens: blend('tokens'), minutes: blend('minutes'), difficulty, size: pick, level: LEVELS.includes(level) ? level : '', samples: same.length, basis };
 }
 
-/** Estimate, first that works: --like · similar done tasks · V-ID level · S/M/L. minutes may be null. */
-export function estimate({ title, id = '', project = '', todos = [], like, level, size }, { liked = null, done = [] } = {}) {
-  if (liked) return { ...liked, basis: `usage.mjs estimate --like=${like}` };
-  const cand = done.filter((t) => !/^TEST-/i.test(t.title) && !/^#\d+\s*›/.test(t.title))
-    .map((t) => ({ t, a: actualOf(t), s: similarity(`${id} ${title}`, t.title) }))
-    .map((x) => ({ ...x, s: x.s + (x.t.project === project ? 0.1 : 0) })) // same project weighs more
-    .filter((x) => x.a && x.s >= 0.25).sort((a, b) => b.s - a.s).slice(0, 3);
-  if (cand.length) {
-    const mins = cand.map((x) => x.a.minutes).filter((m) => m);
-    return { tokens: median(cand.map((x) => x.a.tokens)), minutes: mins.length ? median(mins) : null, basis: `hive task tương tự: ${cand.map((x) => `#${x.t.id} (${fmtM(x.a.tokens)}${x.a.minutes ? `, ${x.a.minutes}′` : ''})`).join(', ')}` };
-  }
-  if (level && LEVEL[level]) return { ...LEVEL[level], basis: `V-ID mức ${level} (trung vị cả vòng đời V-ID; giờ = giờ người cả 8 bước)` };
-  const asked = String(size || '').toUpperCase();
-  const pick = SIZE[asked] ? asked : todos.length <= 2 ? 'S' : todos.length <= 5 ? 'M' : 'L';
-  return { ...SIZE[pick], basis: `thô, không có mẫu (cỡ ${pick} theo ${SIZE[asked] ? '--size' : `${todos.length} việc`})`, rough: true };
+/** Tokens and working minutes of a task from the session's responses [[ms, weighted tokens], …]: a response is split
+ *  between the tasks open at that moment, gaps over IDLE_MIN minutes are left out. */
+export function measure(rows, { from, to, others = [] }) {
+  const mine = rows.filter(([ms]) => ms >= from && ms <= to).sort((a, b) => a[0] - b[0]);
+  const tokens = mine.reduce((a, [ms, w]) => a + w / (1 + others.filter((o) => o.from <= ms && ms <= o.to).length), 0);
+  let work = 0, at = from;
+  for (const ms of [...mine.map((r) => r[0]), to]) { if (ms - at <= IDLE_MIN * 60000) work += ms - at; at = ms; }
+  return { tokens: Math.round(tokens), minutes: Math.max(1, Math.round(work / 60000)) };
 }
 
 export function usageTool(file = USAGE) {
@@ -149,18 +165,18 @@ async function start({ flags, pos }, { call, usage, cwd, env, print }) {
     .find((t) => t.status !== 'done' && t.status !== 'cancelled' && (!t.project || t.project === project)
       && ((id && t.title.startsWith(`${id} `)) || t.title === (id ? `${id} ${title}` : title) || t.title === `H-${t.id} ${title}`));
 
-  const like = str(flags.like);
-  const liked = like ? parseLikeEstimate(usage.run(['estimate', `--like=${like}`, ...(project ? [`--project=${project}`] : []), '--json'])) : null;
-  const done = await listTasks(call, { status: 'done' });
-  const est = estimate({ title, id, project, todos, like, level: str(flags.level), size: str(flags.size) }, { liked, done });
-  if (!est.minutes) est.minutes = est.tokens / 1e6 * minutesPerM(done);
+  const warnings = [];
+  if (flags.like) warnings.push('(--like không còn dùng: ước lượng lấy trung bình theo độ khó của project)');
+  const level = str(flags.level);
+  if (level && !LEVELS.includes(level)) warnings.push(`(--level: ${LEVELS.join(' | ')}, bỏ qua "${level}")`);
+  const done = await listTasks(call, { status: 'done', limit: 500 });
+  const est = estimate({ project, todos, level, size: str(flags.size) }, { done });
   const r = rates(usage);
   const pct5 = (est.tokens / r.h5).toFixed(1), pctW = (est.tokens / r.wk).toFixed(1);
-  const estLine = `est: tokens=${Math.round(est.tokens)} minutes=${Math.round(est.minutes)} basis=${est.rough ? 'thô' : 'mẫu'}`;
+  const estLine = `est: tokens=${Math.round(est.tokens)} minutes=${Math.round(est.minutes)} basis=${est.samples ? 'trung-bình' : 'mặc-định'} size=${est.size}${est.level ? ` level=${est.level}` : ''} samples=${est.samples}`;
   const human = `Ước lượng: ~${fmtM(est.tokens)} weighted (~${pct5}% 5h · ~${pctW}% tuần), ~${fmtMin(est.minutes)} — ${est.basis}`;
 
   let task = existing; let code;
-  const warnings = [];
   if (dry) code = id || (existing ? `H-${existing.id}` : 'H-<n>');
   else if (existing) {
     code = id || `H-${existing.id}`;
@@ -184,7 +200,7 @@ async function start({ flags, pos }, { call, usage, cwd, env, print }) {
   if (!dry) markStarted(code, { sid: env.CLAUDE_CODE_SESSION_ID, cwd });
 
   if (flags.json) {
-    print(JSON.stringify({ code, hiveTask: task?.id ?? null, project, reused: !!existing, estimate: { tokens: Math.round(est.tokens), minutes: Math.round(est.minutes), pct5h: +pct5, pctWeek: +pctW, basis: est.basis }, todos: todos.length, dryRun: dry, ...(warnings.length ? { warnings } : {}) }));
+    print(JSON.stringify({ code, hiveTask: task?.id ?? null, project, reused: !!existing, estimate: { tokens: Math.round(est.tokens), minutes: Math.round(est.minutes), pct5h: +pct5, pctWeek: +pctW, difficulty: est.difficulty, samples: est.samples, basis: est.basis }, todos: todos.length, dryRun: dry, ...(warnings.length ? { warnings } : {}) }));
     return 0;
   }
   const head = dry ? `(dry-run) Sẽ ${existing ? 'dùng lại' : 'tạo'}` : existing ? 'Dùng lại' : 'Đã tạo';
@@ -192,7 +208,7 @@ async function start({ flags, pos }, { call, usage, cwd, env, print }) {
   print(human);
   for (const w of warnings) print(w);
   print(`Báo user dòng ước lượng trên. Tiến độ: hive_task_todos set (id ${task?.id ?? '<n>'}); mốc phase ghi [phase:<p>:start|end] kèm mã ${code}.`);
-  print(`Xong việc: node "${TASK_START}" end ${code} --result "<kết quả>"`);
+  print(`Xong việc: node "${TASK_START}" end ${code} --result "<kết quả>" --outputs=<số output> --kind=<loại>`);
   return 0;
 }
 
@@ -209,6 +225,9 @@ async function end({ flags, pos }, { call, usage, cwd, env, print, printErr }) {
     t = hits.find((x) => x.project === project) || hits[0];
   }
   if (!t?.id) { printErr(`không thấy hive task ${key}`); return 1; }
+  const outputs = flags.outputs === undefined ? null : Number(str(flags.outputs) || NaN);
+  if (outputs !== null && !(Number.isInteger(outputs) && outputs >= 0)) { printErr('--outputs: số nguyên ≥ 0'); return 2; }
+  const kind = str(flags.kind).trim().replace(/\s+/g, '-');
 
   const startIso = /^start: (\S+)/m.exec(t.detail || '')?.[1];
   const est = /^est: tokens=(\d+) minutes=(\d+) basis=(\S+)/m.exec(t.detail || '');
@@ -216,22 +235,36 @@ async function end({ flags, pos }, { call, usage, cwd, env, print, printErr }) {
   const sid0 = /^sid: (\S+)/m.exec(t.detail || '')?.[1];
   const sid = str(flags.sid) || (sid0 && sid0 !== '-' ? sid0 : env.CLAUDE_CODE_SESSION_ID);
   let spent = null;
-  try { spent = JSON.parse(usage.run(['spent', `--since=${since}`, ...(sid ? [`--sid=${sid}`] : [`--cwd=${cwd}`]), '--json'])); } catch { /* not measurable here */ }
-  const tokens = spent?.total?.w > 0 ? Math.round(spent.total.w) : null;
+  try { spent = JSON.parse(usage.run(['spent', `--since=${since}`, ...(sid ? [`--sid=${sid}`] : [`--cwd=${cwd}`]), '--rows', '--json'])); } catch { /* not measurable here */ }
   const from = /^\d{1,2}:\d{2}$/.test(since) ? startTime(since, new Date()).getTime() : Date.parse(since);
-  const minutes = Math.max(0, Math.round((Date.now() - from) / 60000)) || 0;
+  const now = Date.now();
+  const wall = Math.max(0, Math.round((now - from) / 60000)) || 0;
+  let tokens = spent?.total?.w > 0 ? Math.round(spent.total.w) : null;
+  let minutes = wall, shared = null;
+  if (tokens !== null && spent.rows?.length) {
+    const me = { sid: sid || spent.sid, from, to: now };
+    const all = [...await listTasks(call, { status: OPEN }), ...await listTasks(call, { status: 'done', limit: 500 })];
+    const others = [...new Map(all.map((x) => [x.id, x])).values()].filter((x) => x.id !== t.id).map((x) => spanOf(x, now)).filter((s) => together(me, s));
+    ({ tokens, minutes } = measure(spent.rows, { from, to: now, others }));
+    shared = others.length;
+  }
 
+  // `shared=` tells samplesOf that these tokens are already split between the tasks of the session.
+  const extra = `${shared === null ? '' : ` wall=${wall} shared=${shared}`}${outputs === null ? '' : ` outputs=${outputs}`}${kind ? ` kind=${kind}` : ''}`;
   const err = (a, e) => (e ? `${Math.round((a - e) / e * 100)}%` : '-');
   const known = tokens !== null;
   const r = rates(usage);
-  const line = `actual: tokens=${known ? tokens : 'unknown'} minutes=${minutes}${est ? ` est_tokens=${est[1]} est_minutes=${est[2]}${known ? ` err_tokens=${err(tokens, +est[1])}` : ''} err_minutes=${err(minutes, +est[2])} basis=${est[3]}` : ''}`;
-  const cost = known ? `${fmtM(tokens)} weighted (${(tokens / r.h5).toFixed(1)}% 5h · ${(tokens / r.wk).toFixed(1)}% tuần), ${fmtMin(minutes)}` : `token không rõ, ${fmtMin(minutes)}`;
+  const line = `actual: tokens=${known ? tokens : 'unknown'} minutes=${minutes}${est ? ` est_tokens=${est[1]} est_minutes=${est[2]}${known ? ` err_tokens=${err(tokens, +est[1])}` : ''} err_minutes=${err(minutes, +est[2])} basis=${est[3]}` : ''}${extra}`;
+  const cost = known ? `${fmtM(tokens)} weighted (${(tokens / r.h5).toFixed(1)}% 5h · ${(tokens / r.wk).toFixed(1)}% tuần), ${fmtMin(minutes)}${wall > minutes ? ` làm (đồng hồ ${fmtMin(wall)})` : ''}` : `token không rõ, ${fmtMin(minutes)}`;
   const diff = est ? ` · lệch ${known ? `token ${err(tokens, +est[1])}, ` : ''}thời gian ${err(minutes, +est[2])} so với ước lượng ${fmtM(+est[1])} / ${fmtMin(+est[2])}` : '';
-  const human = `Thực tế: ${cost}${diff}`;
+  const per = known && outputs ? ` · ${fmtM(tokens / outputs)} / output (${outputs}${kind ? ` ${kind}` : ''})` : '';
+  const human = `Thực tế: ${cost}${diff}${per}`;
   const result = [str(flags.result), human, line].filter(Boolean).join('\n');
   if (!dry) await call('hive_task_update', { id: t.id, status: 'done', result, ...(known ? { tokens: Math.max(0, tokens - (t.tokens || 0)) } : {}) });
   print(`${dry ? '(dry-run) ' : ''}Đóng hive task #${t.id} ${t.title}`);
   print(human);
+  if (shared) print(`(phiên này còn ${shared} task chạy cùng lúc: token của các lượt trùng giờ được chia đều)`);
+  if (outputs === null) print('(chưa ghi số output: thêm --outputs=<n> --kind=<loại> để tính token / output)');
   if (!known) print(usage.available ? '(usage.mjs spent không đo được phiên này: không gửi token, ghi tay bằng hive_task_update tokens nếu cần)' : '(máy này không có usage.mjs của plugin daily-assistant: chỉ ghi thời gian, không gửi token)');
   return 0;
 }

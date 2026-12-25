@@ -12,7 +12,7 @@
 //   node hive.mjs guide [show|install|remove] [--force]   user-scope rule: use the hive for task / project knowledge
 //   node hive.mjs worker [--name n] [--cwd dir] [--command "claude -p --output-format json"] [--once] [--dry-run]
 //                                                join as a remote worker: claim runnable tasks of this project and run them headless
-//   node hive.mjs task start "<title>" [--id=<ID>] [--todo "<item>"]... | task end <H-n|n|ID> [--result "<text>"]
+//   node hive.mjs task start "<title>" [--id=<ID>] [--todo "<item>"]... | task end <H-n|n|ID> [--result "<text>"] [--outputs=<n> --kind=<type>]
 //                                                one command: estimate + hive task + todos, then actual vs estimate (task-start.mjs)
 import fs from 'node:fs';
 import os from 'node:os';
